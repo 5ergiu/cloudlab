@@ -321,14 +321,31 @@ spec:
             severity: warning
           annotations:
             summary: "No successful application restore check in eight days"
+        - record: cloudlab:cronjob_job_start_time_seconds
+          expr: |
+            max by (namespace, job_name) (kube_job_status_start_time)
+            * on (namespace, job_name) group_left (owner_name)
+            max by (namespace, job_name, owner_name) (
+              kube_job_owner{owner_kind="CronJob",owner_is_controller="true"} == 1
+            )
         - alert: CloudlabJobFailed
-          expr: (kube_job_status_failed{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"} > 0) and on(namespace,job_name) (kube_job_status_start_time{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"} > (time() - 86400))
+          expr: |
+            max by (namespace, job_name) (kube_job_failed{condition="true"} == 1)
+            unless on (namespace, job_name) (
+              cloudlab:cronjob_job_start_time_seconds
+              < on (namespace, owner_name) group_left
+              max by (namespace, owner_name) (
+                cloudlab:cronjob_job_start_time_seconds
+                and on (namespace, job_name) (kube_job_complete{condition="true"} == 1)
+              )
+            )
           for: 15m
           labels:
             severity: warning
           annotations:
             summary: "Kubernetes Job has failed"
-            description: '{{ "{{ $labels.namespace }}/{{ $labels.job_name }} is failed or has a failed condition." }}'
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.job_name }} reached a terminal failure." }}'
+            runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubejobfailed
     - name: cloudlab.node
       rules:
         - alert: CloudlabNodeNotReady

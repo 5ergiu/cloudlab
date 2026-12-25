@@ -66,6 +66,15 @@ The `app.json` there uses `secret_name` and a `repositories` map alongside the
 App and installation IDs. Each map entry gives a repository HTTPS URL and
 `maxRunners`. The public GitOps repository uses GitHub-hosted runners.
 
+## Job failure alerts
+
+`CloudlabJobFailed` is the warning for terminal Kubernetes Job failures. It
+clears for a retained failed Job when a successful Job from the same CronJob
+started later. Active retries and successful Jobs owned by another CronJob
+have no effect on the warning. Keep failed Jobs for investigation under the
+normal history and cleanup policy. `CloudlabRecoveryOverdue` still monitors
+whether the periodic restore check is succeeding.
+
 ## Dependency updates
 
 The Renovate workflow runs on a GitHub-hosted runner and targets this repository.

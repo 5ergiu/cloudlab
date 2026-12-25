@@ -11,7 +11,7 @@ const monitoring = JSON.parse(
 )
 const routes = monitoring.alertmanager.config.route.routes
 
-test('GitOps replaces only CPUThrottlingHigh and ignores obsolete private chart settings', () => {
+test('GitOps keeps alert overrides and ignores obsolete private chart settings', () => {
   const override = { defaultRules: { disabled: { ExampleAlert: true } } }
   for (const chart of [undefined, override]) {
     const result = spawnSync('helm', ['template', 'test', 'kubernetes/gitops', '-f', '-'], {
@@ -32,6 +32,7 @@ test('GitOps replaces only CPUThrottlingHigh and ignores obsolete private chart 
     expect(values).toMatchObject(monitoring)
     expect(values.defaultRules.disabled.ExampleAlert).toBeUndefined()
     expect(values.defaultRules.disabled.CPUThrottlingHigh).toBe(true)
+    expect(values.defaultRules.disabled.KubeJobFailed).toBe(true)
     const group = values.additionalPrometheusRulesMap['cpu-throttling'].groups[0]
     expect(group.rules).toHaveLength(1)
     const rule = group.rules[0]
@@ -484,14 +485,35 @@ test('Backup heartbeat runs after restic and requires its own sealed credential'
   }
 })
 
-test('Cloudlab pod and job alerts ignore completed workload history', () => {
-  const observability = readFileSync(
-    resolve(root, 'kubernetes/observability/templates/resources.yaml'),
-    'utf8',
+test('Job alerts use terminal failure and match a later successful run by CronJob owner', () => {
+  const result = spawnSync('helm', ['template', 'test', 'kubernetes/observability', '-f', '-'], {
+    cwd: root,
+    encoding: 'utf8',
+    input: JSON.stringify({
+      enabled: true,
+      encryptedData: { 'discord-webhook-url': 'sealed' },
+      beszelEncryptedData: { 'beszel-email': 'sealed', 'beszel-password': 'sealed' },
+    }),
+  })
+  if (result.status !== 0) throw new Error(result.stderr)
+  const docs = Bun.YAML.parse(result.stdout) as ({
+    kind: string
+    spec: { groups: { rules: { alert?: string; record?: string; expr: string }[] }[] }
+  } | null)[]
+  const rules = docs
+    .filter((doc) => doc?.kind === 'PrometheusRule')
+    .flatMap((doc) => doc?.spec.groups.flatMap((group) => group.rules) ?? [])
+  const start = rules.find((rule) => rule.record === 'cloudlab:cronjob_job_start_time_seconds')
+  expect(start?.expr).toContain('kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}')
+  const job = rules.find((rule) => rule.alert === 'CloudlabJobFailed')
+  expect(job?.expr).toContain('kube_job_failed{condition="true"}')
+  expect(job?.expr).toContain('unless on (namespace, job_name)')
+  expect(job?.expr).toContain('< on (namespace, owner_name) group_left')
+  expect(job?.expr).toContain('kube_job_complete{condition="true"}')
+  expect(rules.find((rule) => rule.alert === 'CloudlabPodNotReady')?.expr).toContain(
+    'phase=~"Pending|Running|Unknown"',
   )
-  expect(observability).toContain('phase=~"Pending|Running|Unknown"')
-  expect(observability).toContain('time() - 86400')
-  expect(observability).toContain('CloudlabRecoveryOverdue')
+  expect(rules.some((rule) => rule.alert === 'CloudlabRecoveryOverdue')).toBe(true)
 })
 
 test('OCI provider CPU throttling alerts are not sent to Discord', () => {

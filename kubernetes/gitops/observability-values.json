@@ -5,6 +5,9 @@
   },
   "defaultRules": {
     "create": true,
+    "disabled": {
+      "KubeJobFailed": true
+    },
     "rules": {
       "etcd": false,
       "kubeControllerManager": false,

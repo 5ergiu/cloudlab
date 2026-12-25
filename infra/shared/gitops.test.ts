@@ -301,8 +301,11 @@ test('Private configuration cannot pin chart versions or shadow monitoring defau
     if (component === 'observability') {
       const cpu = Bun.YAML.parse(
         readFileSync(resolve(root, 'kubernetes/gitops/cpu-throttling.yaml'), 'utf8'),
-      ) as { defaultRules: object; additionalPrometheusRulesMap: object }
-      Object.assign(expected.defaultRules, cpu.defaultRules)
+      ) as {
+        defaultRules: { disabled: Record<string, boolean> }
+        additionalPrometheusRulesMap: object
+      }
+      Object.assign(expected.defaultRules.disabled, cpu.defaultRules.disabled)
       expected.additionalPrometheusRulesMap = cpu.additionalPrometheusRulesMap
     }
     expect(app?.spec.source.helm.valuesObject).toEqual(expected)
