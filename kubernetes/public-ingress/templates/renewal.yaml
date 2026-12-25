@@ -1,0 +1,238 @@
+{{- if and .Values.enabled .Values.renewal.enabled }}
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed credentials" .Values.renewal.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: cloudlab-certificate
+      namespace: ingress
+    type: Opaque
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [public-ingress-tls]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cloudlab-certificate}
+subjects:
+  - {kind: ServiceAccount, name: cloudlab-certificate, namespace: ingress}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloudlab-certificate-scripts
+  namespace: ingress
+data:
+  renew.py: |
+    """Decide, then publish, a Let's Encrypt renewal for the Traefik TLS Secret (lego runs in between)."""
+    import base64
+    import json
+    import os
+    import ssl
+    import sys
+    import time
+    import urllib.request
+    from pathlib import Path
+
+    SECRET = "/api/v1/namespaces/ingress/secrets/public-ingress-tls"
+    ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+    WORK = Path("/work")
+    RENEW_AFTER = 60 * 86400  # certificates last 90 days
+
+
+    def api(method, body=None):
+        request = urllib.request.Request(
+            "https://kubernetes.default.svc" + SECRET, method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Authorization": "Bearer " + (ACCOUNT / "token").read_text(),
+                     "Content-Type": "application/merge-patch+json"})
+        context = ssl.create_default_context(cafile=str(ACCOUNT / "ca.crt"))
+        return json.load(urllib.request.urlopen(request, timeout=30, context=context))
+
+
+    def decide():
+        annotations = api("GET")["metadata"].get("annotations") or {}
+        issued = int(annotations.get("cloudlab.io/issued-at", "0"))
+        if time.time() - issued < RENEW_AFTER:
+            (WORK / "skip").write_text("not due\n")
+            print("certificate not due for renewal")
+
+
+    def publish():
+        if (WORK / "skip").exists():
+            return
+        host = os.environ["PRIMARY_HOST"]
+        certificate = WORK / "lego/certificates" / (host + ".crt")
+        key = WORK / "lego/certificates" / (host + ".key")
+        if not certificate.is_file() or not key.is_file():
+            log = (WORK / "lego.log").read_text()[-300:] if (WORK / "lego.log").exists() else ""
+            raise SystemExit("lego did not produce a certificate: " + log)
+        crt, private = certificate.read_bytes(), key.read_bytes()
+        if b"BEGIN CERTIFICATE" not in crt or b"PRIVATE KEY" not in private:
+            raise SystemExit("issued files are not PEM certificate/key material")
+        api("PATCH", {"metadata": {"annotations": {"cloudlab.io/issued-at": str(int(time.time()))}},
+                      "data": {"tls.crt": base64.b64encode(crt).decode(), "tls.key": base64.b64encode(private).decode()}})
+        print("certificate renewed and installed")
+
+
+    try:
+        {"decide": decide, "publish": publish}[sys.argv[1]]()
+    except SystemExit:
+        raise
+    except Exception:
+        raise
+  lego.sh: |
+    #!/bin/sh
+    [ -e /work/skip ] && exit 0
+    /lego accounts register --path /work/lego --email "$ACME_EMAIL" --accept-tos --server letsencrypt \
+      --http-timeout 30 >/work/lego.log 2>&1 || exit 0
+    /lego run --path /work/lego --email "$ACME_EMAIL" --accept-tos --server letsencrypt --http-timeout 30 \
+      --dns cloudflare --dns.propagation.wait 45s --cert.timeout 180 \
+      {{- range .Values.publicHosts }}
+      --domains {{ . }}.{{ $.Values.domain }} \
+      {{- end }}
+      >>/work/lego.log 2>&1 || true
+    # A failure leaves no certificate file; the publish step reports it with the log tail.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+spec:
+  schedule: {{ .Values.renewal.schedule | quote }}
+  timeZone: Europe/Bucharest
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            cloudlab-role: certificate
+        spec:
+          restartPolicy: Never
+          serviceAccountName: cloudlab-certificate
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: decide
+              image: {{ required "pythonImage" .Values.renewal.pythonImage | quote }}
+              command: ["python", "-B", "/scripts/renew.py", "decide"]
+              securityContext: &locked
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 128Mi}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+            - name: lego
+              image: {{ required "legoImage" .Values.renewal.legoImage | quote }}
+              command: ["/bin/sh", "/scripts/lego.sh"]
+              env:
+                - {name: HOME, value: /work}
+                - {name: ACME_EMAIL, value: {{ required "email" .Values.renewal.email | quote }}}
+                - name: CLOUDFLARE_DNS_API_TOKEN
+                  valueFrom: {secretKeyRef: {name: cloudlab-certificate, key: CLOUDFLARE_DNS_API_TOKEN}}
+                - {name: CLOUDFLARE_HTTP_TIMEOUT, value: "20"}
+              securityContext: *locked
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 192Mi}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          containers:
+            - name: publish
+              image: {{ .Values.renewal.pythonImage | quote }}
+              command: ["python", "-B", "/scripts/renew.py", "publish"]
+              env:
+                - {name: PRIMARY_HOST, value: {{ printf "%s.%s" (first .Values.publicHosts) .Values.domain | quote }}}
+              securityContext: *locked
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 128Mi}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          volumes:
+            - name: work
+              emptyDir: {sizeLimit: 64Mi}
+            - name: scripts
+              configMap: {name: cloudlab-certificate-scripts, defaultMode: 0555}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-certificate
+  namespace: ingress
+spec:
+  order: 5
+  selector: cloudlab-role == 'certificate'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [{{ join "/32, " .Values.renewal.apiIps }}/32]
+        ports: [443, 6443]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Deny
+{{- end }}

@@ -1,0 +1,80 @@
+{
+  "name": "Home Assistant selected events",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "homeassistant-event",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "name": "Authenticated HA callback",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$json.body||{}; const allow=['binary_sensor','lock','alarm_control_panel','person','sensor']; if(!allow.includes(input.domain)) throw new Error('Event domain not allowlisted'); const text=typeof input.event==='string'?input.event.slice(0,200):'unknown'; const entity=typeof input.entity==='string'?input.entity.slice(0,200):'unknown'; if(/(password|secret|token|key)/i.test(text+entity)) throw new Error('Secret-like HA diagnostic rejected'); return [{json:{dedupeKey:'ha:'+input.domain+':'+entity+':'+text,domain:input.domain,entity,event:text}}];"
+      },
+      "name": "Allowlist selected event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({content:'HA '+$json.domain+' '+$json.entity+': '+$json.event}) }}"
+      },
+      "name": "Discord HA event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Authenticated HA callback": {
+      "main": [
+        [
+          {
+            "node": "Allowlist selected event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowlist selected event": {
+      "main": [
+        [
+          {
+            "node": "Discord HA event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionTimeout": 120,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  }
+}

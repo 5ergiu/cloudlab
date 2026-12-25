@@ -1,0 +1,413 @@
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: observability
+  namespace: observability
+spec:
+  hard:
+    pods: "15"
+    requests.cpu: "1600m"
+    requests.memory: 3Gi
+    limits.cpu: "6500m"
+    limits.memory: 7Gi
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: observability
+  namespace: observability
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 32Mi
+      default:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: cloudlab-observability
+  namespace: observability
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed observability credentials" .Values.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: cloudlab-observability
+      namespace: observability
+    type: Opaque
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: uptime-kuma
+  namespace: observability
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: uptime-kuma-monitor-definitions
+  namespace: observability
+data:
+  cloudlab-monitors.json: |
+    {
+      "owner": "uptime-kuma",
+      "http": [
+        {"name": "Cloudlab Plex Public Identity", "url": "http://plex.media.svc.cluster.local:32400/identity", "keyword": "MediaContainer"},
+        {"name": "Cloudlab Argo CD", "url": "https://argocd-server.argocd.svc.cluster.local:443/healthz"},
+        {"name": "Cloudlab Beszel", "url": "http://beszel.media.svc.cluster.local:8090/"},
+        {"name": "Cloudlab Prometheus Ready", "url": "http://cloudlab-monitoring-prometheus.observability.svc.cluster.local:9090/-/ready"},
+        {"name": "Cloudlab Alertmanager Ready", "url": "http://cloudlab-monitoring-alertmanager.observability.svc.cluster.local:9093/-/ready"},
+        {"name": "Cloudlab Uptime Kuma", "url": "http://uptime-kuma.observability.svc.cluster.local:3001/dashboard"},
+        {"name": "Cloudlab Scryer", "url": "http://scryer.media.svc.cluster.local:8080"},
+        {"name": "Cloudlab qBittorrent", "url": "http://qbittorrent.media.svc.cluster.local:8080"},
+        {"name": "Cloudlab Weaver", "url": "http://weaver.media.svc.cluster.local:9090"},
+        {"name": "Cloudlab Home Assistant", "url": "http://homeassistant.media.svc.cluster.local:8123"},
+        {"name": "Cloudlab n8n", "url": "http://n8n.media.svc.cluster.local:5678/healthz"},
+        {"name": "Cloudlab Bitwarden Lite", "url": "http://bitwarden.media.svc.cluster.local:8080/api/alive"}
+      ],
+      "dns": [
+        {"name": "Cloudlab Public DNS", "hostname": "cloudlab.example.invalid", "recordType": "A", "resolver": "1.1.1.1"}
+      ],
+      "tls": [
+        {"name": "Cloudlab Public NLB TLS", "hostname": "cloudlab.example.invalid", "port": 443}
+      ],
+      "intervalSeconds": 60,
+      "retries": 2,
+      "confirmationFailures": 3,
+      "resendIntervalMinutes": 60,
+      "sendResolved": true
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: uptime-kuma
+  namespace: observability
+spec:
+  type: ClusterIP
+  selector:
+    app: uptime-kuma
+  ports:
+    - name: http
+      port: 3001
+      protocol: TCP
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uptime-kuma
+  namespace: observability
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: uptime-kuma
+  template:
+    metadata:
+      labels:
+        app: uptime-kuma
+        cloudlab-observability-backend: uptime
+    spec:
+      serviceAccountName: uptime-kuma
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: uptime-kuma
+          image: {{ .Values.uptimeImage | default "docker.io/louislam/uptime-kuma@sha256:8e4b6bef96417ec98a35dc103c99cc64fc229a01e584e56d95d9004d2003c02a" | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: UPTIME_KUMA_DISABLE_FRAME_SAMEORIGIN
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 3001
+              protocol: TCP
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {sizeLimit: 1Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: uptime-kuma
+  namespace: observability
+spec:
+  order: 5
+  selector: app == 'uptime-kuma'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        nets: ["10.42.0.0/16"]
+      destination: {ports: [3001]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [3001]}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        nets: [0.0.0.0/0]
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        ports: [53]
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        ports: [80, 3001, 9090, 9093]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'argocd'
+        ports: [443, 8080]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        ports: [5678, 8123, 8080, 9090, 8090]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        selector: cloudlab-app == 'plex'
+        ports: [32400]
+    - action: Deny
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cloudlab-availability
+  namespace: observability
+  labels:
+    release: cloudlab-monitoring
+spec:
+  groups:
+    - name: cloudlab.workloads
+      rules:
+        - alert: CloudlabMediaPodNotReady
+          expr: min_over_time(kube_pod_status_ready{namespace="media",pod=~"plex|qbittorrent|weaver|scryer",condition="true"}[10m]) == 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Media Pod is not ready"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.pod }} has remained unready for at least 10 minutes." }}'
+        - alert: CloudlabVpnUnavailable
+          expr: min_over_time(kube_pod_status_ready{namespace="media",pod="cloudlab-vpn",condition="true"}[5m]) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Download VPN gateway is unavailable"
+            description: "cloudlab-vpn is not Ready for at least 5 minutes."
+        - alert: CloudlabPodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"}[15m]) > 3
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod is repeatedly restarting"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }} restarted more than 3 times in 15 minutes." }}'
+        - alert: CloudlabPodNotReady
+          expr: min_over_time(kube_pod_status_ready{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress",condition="true"}[10m]) == 0 and on(namespace,pod) (kube_pod_status_phase{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress",phase=~"Pending|Running|Unknown"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod has not been ready"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.pod }} has remained unready for at least 10 minutes." }}'
+        - alert: CloudlabDeploymentReplicasUnavailable
+          expr: kube_deployment_status_replicas_unavailable{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"} > 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Deployment is missing available replicas"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.deployment }} has unavailable replicas." }}'
+        - alert: CloudlabRecoveryOverdue
+          expr: |
+            time() - (
+              kube_cronjob_status_last_successful_time{namespace="media",cronjob="application-config-recovery"}
+              or on(namespace,cronjob)
+              kube_cronjob_created{namespace="media",cronjob="application-config-recovery"}
+            ) > 8 * 86400
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No successful application restore check in eight days"
+        - alert: CloudlabJobFailed
+          expr: (kube_job_status_failed{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"} > 0) and on(namespace,job_name) (kube_job_status_start_time{namespace=~"argocd|arc-systems|kube-system|media|observability|ingress"} > (time() - 86400))
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Kubernetes Job has failed"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.job_name }} is failed or has a failed condition." }}'
+    - name: cloudlab.node
+      rules:
+        - alert: CloudlabNodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes node is not ready"
+            description: '{{ "{{ $labels.node }} has not reported Ready=true." }}'
+        - alert: CloudlabNodeMemoryPressure
+          expr: 100 * (1 - ((node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes)) > 90
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node memory is nearly exhausted"
+            description: '{{ "{{ $labels.instance }} memory usage is above 90% for 10 minutes." }}'
+        - alert: CloudlabNodeFilesystemPressure
+          expr: 100 * (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay",mountpoint="/"})) > 85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node root filesystem is filling"
+            description: '{{ "{{ $labels.instance }} root filesystem is above 85% used." }}'
+        - alert: CloudlabNodeFilesystemCritical
+          expr: 100 * (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay",mountpoint="/"})) > 92
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node root filesystem is critically full"
+            description: '{{ "{{ $labels.instance }} root filesystem is above 92% used." }}'
+    - name: cloudlab.prometheus
+      rules:
+        - alert: CloudlabPrometheusTargetDown
+          expr: up == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prometheus target is down"
+            description: '{{ "{{ $labels.namespace }}/{{ $labels.job }} target {{ $labels.instance }} is unavailable." }}'
+        - alert: CloudlabPrometheusRuleFailures
+          expr: increase(prometheus_rule_evaluation_failures_total[15m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prometheus rule evaluation is failing"
+            description: Prometheus rule evaluation failures increased in the last 15 minutes.
+        - alert: CloudlabPrometheusStorageHigh
+          expr: prometheus_tsdb_storage_blocks_bytes / 1073741824 > 8
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prometheus metric storage is high"
+            description: "Prometheus TSDB blocks use more than 8 GiB."
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cloudlab-remediation
+  namespace: observability
+  labels:
+    release: cloudlab-monitoring
+spec:
+  groups:
+    - name: cloudlab.remediation
+      rules:
+        - alert: CloudlabStatelessDeploymentRestartRequired
+          expr: kube_deployment_status_replicas_unavailable{namespace=~"argocd|ingress|kube-system",deployment=~"argocd-(server|repo-server|application-controller|redis)|traefik|calico-kube-controllers|coredns|csi-smb-controller|kube-dns-autoscaler|sealed-secrets-controller"} > 0
+          for: 20m
+          labels:
+            severity: warning
+            cloudlab_remediation: approved_stateless_deployment
+          annotations:
+            summary: "Approved stateless Deployment requires sustained recovery"
+            description: "An approved stateless Deployment has been unavailable for 20 minutes; no action is taken by this rule alone."
+{{- end }}

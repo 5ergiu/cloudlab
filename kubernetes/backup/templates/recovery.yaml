@@ -1,0 +1,71 @@
+{{- if and .Values.enabled .Values.recovery.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: application-config-recovery
+  namespace: media
+spec:
+  schedule: {{ .Values.recovery.schedule | quote }}
+  timeZone: {{ .Values.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            cloudlab-role: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: install-restic
+              image: {{ required "resticImage" .Values.resticImage | quote }}
+              command: ["/bin/sh", "-ec", "cp /usr/bin/restic /tools/restic && /tools/restic version"]
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              volumeMounts:
+                - {name: tools, mountPath: /tools}
+          containers:
+            - name: verify
+              image: {{ required "pythonImage" .Values.pythonImage | quote }}
+              command: ["python", "-B", "/scripts/backup_check.py"]
+              env:
+                - {name: PATH, value: "/tools:/usr/local/bin:/usr/bin:/bin"}
+                - {name: RESTIC_CACHE_DIR, value: /tmp/restic-cache}
+                {{- include "backup.resticEnv" . | nindent 16 }}
+              securityContext: *restricted
+              resources:
+                requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 1Gi}
+                limits: {cpu: "1", memory: 768Mi, ephemeral-storage: 6Gi}
+              volumeMounts:
+                - {name: tools, mountPath: /tools, readOnly: true}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: scratch, mountPath: /tmp}
+          volumes:
+            - name: tools
+              emptyDir: {sizeLimit: 128Mi}
+            - name: scratch
+              emptyDir: {sizeLimit: 5Gi}
+            - name: scripts
+              configMap:
+                name: application-config-backup-scripts
+                items: [{key: backup_check.py, path: backup_check.py}]
+{{- end }}

@@ -1,0 +1,36 @@
+{{- if .Values.enabled }}
+{{- if not .Values.resources }}
+{{- fail "Prepared private media resources are required" }}
+{{- end }}
+{{- range .Values.resources }}
+{{- if ne .metadata.namespace "media" }}
+{{- fail "Media ownership is limited to the media namespace" }}
+{{- end }}
+{{- if not (has .kind (list "Pod" "Deployment" "Service" "NetworkPolicy" "SealedSecret")) }}
+{{- fail "Unreviewed media resource kind" }}
+{{- end }}
+{{- if eq .kind "Pod" }}
+{{- if ne .spec.restartPolicy "Always" }}
+{{- fail "Native media Pods must use bounded automatic restart" }}
+{{- end }}
+{{- if hasKey .metadata.labels "cloudlab-safety" }}
+{{- fail "Legacy media guard labels are not allowed" }}
+{{- end }}
+{{- range .spec.initContainers }}
+{{- if eq .name "install-guard" }}
+{{- fail "Legacy media guard init containers are not allowed" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq .kind "Deployment" }}
+{{- if ne .spec.template.spec.restartPolicy "Always" }}
+{{- fail "Native media Deployments must use bounded automatic restart" }}
+{{- end }}
+{{- if hasKey .spec.template.metadata.labels "cloudlab-safety" }}
+{{- fail "Legacy media guard labels are not allowed" }}
+{{- end }}
+{{- end }}
+---
+{{ toYaml . }}
+{{- end }}
+{{- end }}

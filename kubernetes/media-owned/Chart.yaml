@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-media-owned
+version: 0.1.0
+description: Opt-in ownership of native media workloads
+type: application

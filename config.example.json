@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "evidence": {
+    "reviewedAt": null,
+    "file": null,
+    "sha256": null,
+    "paygAllowanceConfirmed": false,
+    "balancedBootConfirmedFree": false,
+    "ociCostEstimateVerified": false,
+    "sharedAllowancesAudited": false,
+    "independentRecoveryVerified": false,
+    "operatorIdentityVerified": false,
+    "effectiveQuotasVerified": false,
+    "workerViable": false,
+    "platformVerified": false
+  },
+  "authorization": {
+    "administrativeChanges": false,
+    "ociProvisioning": false
+  },
+  "ociCost": {
+    "maxMonthlyGrossEur": "0.0000",
+    "estimatedMonthlyGrossEur": null
+  },
+  "oci": {
+    "tenancyOcid": "ocid1.tenancy.oc1..replace",
+    "operatorGroupOcid": "ocid1.group.oc1..replace",
+    "adminProfile": "CLOUDLAB_ADMIN",
+    "operatorProfile": "CLOUDLAB_OPERATOR",
+    "adminAuth": "SecurityToken",
+    "operatorAuth": "ApiKey",
+    "region": "eu-frankfurt-1",
+    "availabilityDomain": "EXMP:EU-FRANKFURT-1-AD-1",
+    "allowanceOcpuHours": 1500,
+    "allowanceMemoryHours": 9000,
+    "workerOcpus": 2,
+    "workerMemoryGb": 12,
+    "workerCount": 1,
+    "operatorCidrs": ["203.0.113.1/32"],
+    "alertRecipient": "operator@example.invalid",
+    "guardrailsStack": "example-org/cloudlab-guardrails/dev"
+  },
+  "storage": {
+    "enabled": false
+  },
+  "dns": {
+    "enabled": false
+  }
+}

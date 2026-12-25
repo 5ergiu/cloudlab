@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-apps
+description: Bounded tailnet-only Home Assistant, Bitwarden Lite, and n8n workloads
+type: application
+version: 0.1.0

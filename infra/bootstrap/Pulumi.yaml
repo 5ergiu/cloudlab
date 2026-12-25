@@ -1,0 +1,7 @@
+name: cloudlab-bootstrap
+description: Bounded operator identity in the existing Free identity domain; no workload permissions
+runtime:
+  name: nodejs
+  options:
+    typescript: false
+main: ../../.build/bootstrap

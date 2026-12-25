@@ -1,0 +1,29 @@
+{{- with .Values.silo }}
+{{- if .enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-media-silo
+  namespace: argocd
+spec:
+  revisionHistoryLimit: 1
+  project: {{ $.Values.project }}
+  source:
+    repoURL: {{ required "Operator supplies the repository URL" $.Values.repoURL | quote }}
+    targetRevision: main
+    path: kubernetes/media-silo
+    helm:
+      valuesObject:
+        tailnet:
+          enabled: {{ .tailnetEnabled | default false }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+{{- end }}
+{{- end }}

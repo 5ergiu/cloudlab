@@ -1,0 +1,35 @@
+{
+  "oke": {
+    "type": "BASIC_CLUSTER",
+    "current": {
+      "version": "v1.37.1",
+      "image": "ocid1.image.oc1.eu-frankfurt-1.aaaaaaaazaignqda4si43vgwnkbkkuph2gsyggzf3rfsn67t7st5gfekf6oq"
+    },
+    "previous": {
+      "version": "v1.36.4",
+      "image": "ocid1.image.oc1.eu-frankfurt-1.aaaaaaaaosjko5acivfa6zsfzcghkwit7p6z53gvbpcag42mgwrjks26jdva"
+    }
+  },
+  "worker": {
+    "shape": "VM.Standard.A1.Flex",
+    "smallOcpus": 2,
+    "maxOcpus": 4,
+    "memoryPerOcpuGb": 6,
+    "defaultBootGb": 50,
+    "largeBootGb": 100,
+    "podsPerSecondaryVnic": 31
+  },
+  "storage": {
+    "configGb": 50,
+    "minimumVolumeGb": 50,
+    "totalGb": 200,
+    "vpusPerGb": 10,
+    "claim": "media-config"
+  },
+  "network": {
+    "vcn": "10.42.0.0/16",
+    "workerSubnet": "10.42.1.0/24",
+    "publicSubnet": "10.42.0.0/24",
+    "podSubnet": "10.42.2.0/24"
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "config:best-practices",
+    ":pinAllExceptPeerDependencies",
+    ":semanticCommitTypeAll(chore)"
+  ],
+  "timezone": "Etc/UTC",
+  "schedule": ["* 6-10 * * *"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "dependencyDashboard": {
+    "enabled": true,
+    "title": "Dependency updates"
+  },
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "rebaseWhen": "conflicted",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 6-10 * * 1"],
+    "automerge": true
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["dependencies", "security"]
+  },
+  "kubernetes": {
+    "managerFilePatterns": ["/\\.ya?ml$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Digest-pinned container images declared in Cloudlab JSON.",
+      "managerFilePatterns": ["/kubernetes/(gitops/media-images\\.json$|ingress/.*\\.json$)/"],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "(?:^|\\n) {2,4}\"image\"\\s*:\\s*\"(?<depName>[^\":@]+)(?::(?<currentValue>[^\"@]+))?@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Helm binary releases pinned for validation.",
+      "managerFilePatterns": ["/^tools\\/helm\\.json$/"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "helm/helm",
+      "matchStrings": ["\"version\"\\s*:\\s*\"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""]
+    },
+    {
+      "customType": "regex",
+      "description": "Annotated Helm chart versions in the root GitOps values.",
+      "managerFilePatterns": ["/kubernetes/gitops/values\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Za-z]+: \"?(?<currentValue>[^\"\\s]+)\"?"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Automerge non-major and digest-only updates after validation.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "Review non-major development-tool updates together.",
+      "matchManagers": ["bun"],
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "development tooling"
+    },
+    {
+      "description": "Review non-major Pulumi SDK and provider updates together.",
+      "matchPackageNames": ["/^@pulumi\\//"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Pulumi SDK and providers"
+    },
+    {
+      "description": "Approve major upgrades before Renovate opens their PRs.",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Keep the Actions Runner Controller charts and controller image on one release.",
+      "matchPackageNames": [
+        "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller",
+        "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
+        "ghcr.io/actions/gha-runner-scale-set-controller"
+      ],
+      "groupName": "Actions Runner Controller"
+    },
+    {
+      "description": "Review the Helm release and its platform checksums together.",
+      "matchFileNames": ["tools/helm.json"],
+      "automerge": false
+    },
+    {
+      "description": "Review compatible OCI CLI and SDK versions together.",
+      "matchFileNames": ["tools/oci/requirements.txt"],
+      "groupName": "OCI CLI and SDK",
+      "automerge": false
+    },
+    {
+      "description": "Review the Bun runtime and TypeScript types together.",
+      "matchDepNames": ["bun", "@types/bun"],
+      "groupName": "Bun runtime and types",
+      "automerge": false
+    },
+    {
+      "description": "Never let Renovate rewrite provider-qualified OKE versions or image OCIDs.",
+      "matchFileNames": ["infra/shared/safety.ts", "infra/contract.json"],
+      "enabled": false
+    }
+  ]
+}

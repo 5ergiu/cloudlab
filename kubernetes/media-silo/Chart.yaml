@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-media-silo
+description: Private Silo media server trial on the retained Cloudlab claims
+type: application
+version: 0.1.0

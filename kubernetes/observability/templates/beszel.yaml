@@ -1,0 +1,233 @@
+{{- if .Values.enabled }}
+{{- $_ := required "Beszel hub needs a sealed email" (index .Values.beszelEncryptedData "beszel-email") }}
+{{- $_ := required "Beszel hub needs a sealed password" (index .Values.beszelEncryptedData "beszel-password") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: beszel
+  namespace: media
+automountServiceAccountToken: false
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: cloudlab-beszel
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed Beszel credentials" .Values.beszelEncryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: cloudlab-beszel
+      namespace: media
+    type: Opaque
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: beszel
+  namespace: media
+spec:
+  type: ClusterIP
+  selector:
+    app: beszel
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beszel
+  namespace: media
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: beszel
+  template:
+    metadata:
+      labels:
+        app: beszel
+    spec:
+      serviceAccountName: beszel
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub
+          image: {{ .Values.beszelImage | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: APP_URL, value: "https://beszel.tailnet.example.invalid"}
+            - {name: DISABLE_SSH, value: "true"}
+            - {name: CONTAINER_DETAILS, value: "false"}
+            - name: USER_EMAIL
+              valueFrom:
+                secretKeyRef: {name: cloudlab-beszel, key: beszel-email}
+            - name: USER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: cloudlab-beszel, key: beszel-password}
+          ports:
+            - {name: http, containerPort: 8090}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+          volumeMounts:
+            - {name: data, mountPath: /beszel_data, subPath: production/beszel}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: media-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: beszel
+  namespace: media
+spec:
+  order: 5
+  selector: app == 'beszel'
+  types: [Egress]
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Deny
+{{- if .Values.beszelAgent.enabled }}
+{{- $_ := required "Beszel agent needs a sealed public key" (index .Values.beszelEncryptedData "beszel-key") }}
+{{- $_ := required "Beszel agent needs a sealed token" (index .Values.beszelEncryptedData "beszel-token") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: beszel-agent
+  namespace: media
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: beszel-agent
+  namespace: media
+spec:
+  selector:
+    matchLabels:
+      app: beszel-agent
+  template:
+    metadata:
+      labels:
+        app: beszel-agent
+    spec:
+      serviceAccountName: beszel-agent
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ .Values.beszelAgentImage | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: HUB_URL, value: "http://beszel.media.svc.cluster.local:8090"}
+            - {name: DISABLE_SSH, value: "true"}
+            - {name: DOCKER_IMAGE_CHECK, value: "false"}
+            - name: KEY
+              valueFrom:
+                secretKeyRef: {name: cloudlab-beszel, key: beszel-key}
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef: {name: cloudlab-beszel, key: beszel-token}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/beszel-agent}
+      volumes:
+        - name: data
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: beszel-agent
+  namespace: media
+spec:
+  order: 5
+  selector: app == 'beszel-agent'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        selector: app == 'beszel'
+        ports: [8090]
+    - action: Deny
+{{- end }}
+{{- end }}

@@ -1,0 +1,12 @@
+enabled: false
+# Cron in Europe/Bucharest; the repository, credentials and password arrive as sealed ciphertext.
+schedule: "30 3 * * *"
+timeZone: Europe/Bucharest
+recovery:
+  enabled: true
+  schedule: "0 8 * * 0"
+resticImage: ""
+pythonImage: ""
+encryptedData: {}
+healthchecks:
+  enabled: false

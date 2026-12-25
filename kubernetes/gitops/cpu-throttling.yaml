@@ -1,0 +1,46 @@
+# Replace only the stack's CPUThrottlingHigh rule. Retain the upstream ratio,
+# duration and labels so existing dashboards and notification routing still work.
+defaultRules:
+  disabled:
+    CPUThrottlingHigh: true
+additionalPrometheusRulesMap:
+  cpu-throttling:
+    groups:
+      - name: cloudlab.cpu-throttling
+        rules:
+          - alert: CPUThrottlingHigh
+            for: 15m
+            labels:
+              severity: info
+            annotations:
+              summary: Processes experience elevated CPU throttling.
+              description: '{{ $value | humanizePercentage }} throttling of CPU in namespace {{ $labels.namespace }} for container {{ $labels.container }} in pod {{ $labels.pod }} on cluster {{ $labels.cluster }}.'
+              runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/cputhrottlinghigh
+            # OKE's small, bursty agents can throttle during most active periods
+            # while using little CPU. Missing usage, limit or health data must
+            # leave the original alert in force.
+            expr: |
+              sum without (id, metrics_path, name, image, endpoint, job, node) (
+                topk by (cluster, namespace, pod, container, instance) (1,
+                  increase(container_cpu_cfs_throttled_periods_total{container!="",job="kubelet",metrics_path="/metrics/cadvisor"}[5m])
+                )
+              )
+              / on (cluster, namespace, pod, container, instance) group_left
+              sum without (id, metrics_path, name, image, endpoint, job, node) (
+                topk by (cluster, namespace, pod, container, instance) (1,
+                  increase(container_cpu_cfs_periods_total{job="kubelet",metrics_path="/metrics/cadvisor"}[5m])
+                )
+              ) > 0.25
+              unless on (cluster, namespace, pod, container) (
+                sum by (cluster, namespace, pod, container) (
+                  rate(container_cpu_usage_seconds_total{job="kubelet",metrics_path="/metrics/cadvisor",namespace="kube-system",pod=~"oke-dataplane-observability-agent-[a-z0-9]{5}",container=~"otel|discovery-agent"}[5m])
+                  or
+                  rate(container_cpu_usage_seconds_total{job="kubelet",metrics_path="/metrics/cadvisor",namespace="kube-system",pod=~"oke-node-problem-detector-[a-z0-9]{5}",container="oke-node-problem-detector"}[5m])
+                ) < 0.5 * max by (cluster, namespace, pod, container) (
+                  kube_pod_container_resource_limits{namespace="kube-system",resource="cpu",unit="core"}
+                )
+                and on (cluster, namespace, pod)
+                  (kube_pod_status_ready{namespace="kube-system",condition="true"} == 1)
+                and on (cluster, namespace, pod, container)
+                  (increase(kube_pod_container_status_restarts_total{namespace="kube-system"}[30m]) == 0)
+              )

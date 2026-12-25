@@ -1,0 +1,16 @@
+diff --git a/dist/modules/manager/bun/index.js b/dist/modules/manager/bun/index.js
+--- a/dist/modules/manager/bun/index.js
++++ b/dist/modules/manager/bun/index.js
+@@ -8,3 +8,5 @@
+ import { extractAllPackageFiles } from "./extract.js";
++import { extractPackageJson } from "../npm/extract/common/package-file.js";
+ // lib/modules/manager/bun/index.ts
+ var bun_exports = /* @__PURE__ */ __exportAll({
++	extractPackageFile: () => (content, file) => extractPackageJson(JSON.parse(content), file),
+diff --git a/dist/workers/repository/process/lookup/index.js b/dist/workers/repository/process/lookup/index.js
+--- a/dist/workers/repository/process/lookup/index.js
++++ b/dist/workers/repository/process/lookup/index.js
+@@ -198,1 +198,2 @@
+-					newVersion: currentVersion,
++					newVersion: currentVersion,
++					releaseTimestamp: versionForTimestamp === currentVersion ? currentVersionTimestamp : await getTimestamp(config, allVersions, currentVersion, versioningApi),

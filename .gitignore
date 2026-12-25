@@ -1,0 +1,14 @@
+node_modules/
+.build/
+.env
+.env.*
+!.env.example
+.pulumi/
+**/Pulumi.*.yaml
+config.local.json
+*.preview.json
+*.pem
+*.key
+.playwright-mcp/
+.DS_Store
+__pycache__/

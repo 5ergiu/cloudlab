@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: media
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: robusta
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cloudlab-load-balancer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  validations:
+    - expression: >-
+        object.spec.type != 'LoadBalancer' ||
+        (object.metadata.namespace == 'ingress' &&
+         object.metadata.name == 'media-ingress' &&
+         has(object.metadata.annotations) &&
+         'oci.oraclecloud.com/load-balancer-type' in object.metadata.annotations &&
+         object.metadata.annotations['oci.oraclecloud.com/load-balancer-type'] == 'nlb' &&
+         object.spec.externalTrafficPolicy == 'Local' &&
+         has(object.spec.healthCheckNodePort) &&
+         object.spec.healthCheckNodePort == 32056 &&
+         object.spec.ports.size() == 1 &&
+         object.spec.ports[0].port == 443 &&
+         object.spec.ports[0].nodePort == 30443)
+      message: Only the reviewed ingress/media-ingress NLB and fixed ports are allowed.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cloudlab-load-balancer
+spec:
+  policyName: cloudlab-load-balancer
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cloudlab-static-storage
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["persistentvolumeclaims"]
+  validations:
+    - expression: >-
+        has(object.spec.storageClassName) && object.spec.storageClassName == '' &&
+        has(object.spec.volumeName) && object.spec.volumeName != ''
+      message: Storage must use explicitly prebound static claims.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cloudlab-static-storage
+spec:
+  policyName: cloudlab-static-storage
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cloudlab-retained-volumes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["persistentvolumes"]
+  validations:
+    - expression: object.spec.persistentVolumeReclaimPolicy == 'Retain'
+      message: Persistent volumes must use the Retain reclaim policy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cloudlab-retained-volumes
+spec:
+  policyName: cloudlab-retained-volumes
+  validationActions: [Deny]

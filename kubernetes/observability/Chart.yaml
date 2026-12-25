@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-observability
+description: Cloudlab monitoring namespace, secrets and recording and alert rules
+type: application
+version: 0.1.0

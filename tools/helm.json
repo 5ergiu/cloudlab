@@ -1,0 +1,8 @@
+{
+  "version": "4.3.3",
+  "archives": {
+    "helm-v4.3.3-darwin-arm64.tar.gz": "sha256-+RWa/KiVLiXn/U+bdLB8tAKxGmw4xTZvkwz9LvJ/VGI=",
+    "helm-v4.3.3-linux-arm64.tar.gz": "sha256-Tfh7LrY2ABhblg77PrFlJOTMUKAWVVWUNjn65MpGJjc=",
+    "helm-v4.3.3-linux-amd64.tar.gz": "sha256-bN955o2jNeZ/YVyJyf8JD/RzPb/vXuj9X5P/vddGBlY="
+  }
+}

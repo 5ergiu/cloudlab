@@ -1,0 +1,177 @@
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: silo
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  order: 5
+  selector: cloudlab-app == 'silo'
+  types: [Ingress, Egress]
+  ingress:
+    {{- if .Values.tailnet.enabled }}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+        selector: >-
+          tailscale.com/managed == 'true' &&
+          tailscale.com/parent-resource == 'silo' &&
+          tailscale.com/parent-resource-ns == 'media' &&
+          tailscale.com/parent-resource-type == 'ingress'
+      destination: {ports: [8080]}
+    {{- end }}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4]
+        ports: [443]
+    - action: Deny
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: silo
+  namespace: media
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  progressDeadlineSeconds: 1800
+  selector:
+    matchLabels: {cloudlab-app: silo}
+  template:
+    metadata:
+      labels: {cloudlab-app: silo}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 120
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: arm64
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: verify-library
+          image: {{ .Values.image | quote }}
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              awk '$5 == "/mnt/media" && $6 ~ /^ro(,|$)/ &&
+                   $(NF-2) == "cifs" && $NF ~ /,vers=3[.]1[.]1(,|$)/ &&
+                   $NF ~ /,seal(,|$)/ { found = 1 }
+                   END { exit !found }' /proc/self/mountinfo ||
+                { echo "Expected the encrypted read-only SMB library"; exit 1; }
+              timeout --kill-after=5s 20s cmp -s /mnt/media/.cloudlab-share-identity /run/share/identity ||
+                { echo "Media share identity check failed"; exit 1; }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi}
+          volumeMounts:
+            - {name: library, mountPath: /mnt/media, readOnly: true}
+            - {name: share-identity, mountPath: /run/share, readOnly: true}
+      containers:
+        - name: silo
+          image: {{ .Values.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: silo-runtime, key: secret-key}
+            - {name: PUID, value: "1000"}
+            - {name: PGID, value: "1000"}
+            - {name: PORT, value: "8080"}
+            - {name: ENABLE_REDIS, value: "false"}
+            - {name: ENABLE_MEILISEARCH, value: "false"}
+            - {name: SILO_NET_TCP_CONGESTION, value: "off"}
+            - {name: SILO_NET_TCP_SEND_BUFFER, value: "off"}
+            - {name: SILO_LAN_DISCOVERY, value: "false"}
+            - {name: SILO_JELLYFIN_ENABLED, value: "false"}
+            - {name: SILO_AUDIOBOOKSHELF_ENABLED, value: "false"}
+            - {name: SILO_SIGNUP_ENABLED, value: "false"}
+            - {name: SILO_SCANNER_REALTIME_MONITORING, value: "false"}
+            - {name: SILO_HW_ACCEL, value: "none"}
+            - {name: GOMEMLIMIT, value: "768MiB"}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /api/v1/ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 15
+            failureThreshold: 4
+          resources:
+            requests: {cpu: 250m, memory: 768Mi, ephemeral-storage: 512Mi}
+            limits: {cpu: 1250m, memory: 2Gi, ephemeral-storage: 6Gi}
+          volumeMounts:
+            - {name: state, mountPath: /config, subPath: production/silo}
+            - {name: library, mountPath: /mnt/media, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: media-config}
+        - name: library
+          persistentVolumeClaim: {claimName: media-reader}
+        - name: share-identity
+          secret:
+            secretName: silo-runtime
+            items:
+              - {key: share-identity, path: identity}
+        - name: scratch
+          emptyDir: {sizeLimit: 4Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: silo
+  namespace: media
+spec:
+  type: ClusterIP
+  selector: {cloudlab-app: silo}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+{{- if .Values.tailnet.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: silo
+  namespace: media
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: silo
+      port: {number: 8080}
+  tls:
+    - hosts: [silo]
+{{- end }}

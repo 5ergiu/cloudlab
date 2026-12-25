@@ -1,0 +1,62 @@
+{
+  "name": "cloudlab",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "bun@1.5.0",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "apps:verify-backup": "bun run cli/cloudlab.ts backup verify",
+    "argo:bootstrap": "bun run cli/cloudlab.ts setup argo",
+    "argo:identity": "bun run cli/cloudlab.ts setup identity",
+    "argo:network": "bun run cli/cloudlab.ts check argo",
+    "auth:oci-admin": "bun run cli/cloudlab.ts infra login",
+    "bootstrap:prepare": "bun run cli/cloudlab.ts setup bootstrap",
+    "build": "bun build infra/bootstrap/index.ts --target=node --format=cjs --packages=external --outfile .build/bootstrap/index.js && bun build infra/guardrails/index.ts --target=node --format=cjs --packages=external --outfile .build/guardrails/index.js && bun build infra/cloudlab/index.ts --target=node --format=cjs --packages=external --outfile .build/cloudlab/index.js",
+    "check": "tsc --noEmit",
+    "cloudlab": "bun run cli/cloudlab.ts",
+    "config:verify": "bun run cli/cloudlab.ts check config",
+    "dns:cloudflare-list": "bun run cli/cloudlab.ts infra dns",
+    "dns:verify": "bun run cli/cloudlab.ts check dns",
+    "doctor": "bun run cli/cloudlab.ts infra doctor",
+    "format": "biome format --write .",
+    "github-runners:verify": "bun run cli/cloudlab.ts check runners",
+    "gitops:configure": "bun run cli/cloudlab.ts gitops configure",
+    "gitops:check": "bun run cli/cloudlab.ts gitops check",
+    "gitops:prepare": "bun run cli/cloudlab.ts setup gitops",
+    "k8s:guards": "bun run cli/cloudlab.ts setup guards",
+    "lint": "biome check --error-on-warnings .",
+    "lint:fix": "biome check --write --error-on-warnings .",
+    "preview:check": "bun run cli/cloudlab.ts infra preview",
+    "renovate:check": "renovate-config-validator --strict --no-global renovate.json",
+    "runtime:audit": "bun run cli/cloudlab.ts infra audit",
+    "smb:prepare": "bun run cli/cloudlab.ts setup smb",
+    "smb:verify": "bun run cli/cloudlab.ts check smb",
+    "state:backup": "bun run cli/cloudlab.ts backup state",
+    "state:offsite": "bun run cli/cloudlab.ts backup offsite",
+    "test": "bun test infra && python3 -B -m unittest discover -s kubernetes/bootstrap -p '*_test.py' && bun run test:runtime",
+    "test:runtime": "python3 -B -m unittest discover -s runtime -t . -p '*_test.py'",
+    "validate": "bun run lint && bun run check && bun run test && bun run build && bun run renovate:check",
+    "values:prepare": "bun run cli/cloudlab.ts gitops prepare",
+    "vpn:activate": "bun run cli/cloudlab.ts setup vpn",
+    "vpn:verify": "bun run cli/cloudlab.ts check vpn"
+  },
+  "dependencies": {
+    "@pulumi/cloudflare": "6.25.0",
+    "@pulumi/hcloud": "1.44.0",
+    "@pulumi/oci": "5.10.0",
+    "@pulumi/pulumi": "3.280.0",
+    "@pulumi/random": "4.21.6",
+    "zod": "4.6.7"
+  },
+  "patchedDependencies": {
+    "renovate@44.264.1": "patches/renovate-bun.patch"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.5.0",
+    "renovate": "44.264.1",
+    "typescript": "7.1.2"
+  }
+}

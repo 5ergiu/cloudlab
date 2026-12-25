@@ -1,0 +1,185 @@
+{{- if .Values.enabled }}
+{{- $apiIps := required "Activation supplies the Kubernetes API endpoint IPs" .Values.apiServerIps }}
+{{- $public := "[10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3, 0.0.0.0/8]" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-systems
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Baseline permits sudo inside the stock runner image; privileged pods and host access stay denied.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-runners
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Media and platform Pods (priority 0) can preempt runners; runners never preempt anything.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: cloudlab-ci-runner
+value: -100
+preemptionPolicy: Never
+globalDefault: false
+description: Preemptible GitHub Actions runner Pods that yield to Cloudlab workloads.
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: arc-systems
+  namespace: arc-systems
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "100m"
+    requests.memory: "320Mi"
+    limits.cpu: "1"
+    limits.memory: "768Mi"
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: arc-systems
+  namespace: arc-systems
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 10m, memory: 48Mi}
+      default: {cpu: 200m, memory: 128Mi}
+---
+# Four concurrent runners at most; sized against the live ~845m of unrequested worker CPU.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: arc-runners
+  namespace: arc-runners
+spec:
+  hard:
+    pods: "5"
+    requests.cpu: "750m"
+    requests.memory: "7Gi"
+    requests.ephemeral-storage: "14Gi"
+    limits.cpu: "8500m"
+    limits.memory: "17Gi"
+    limits.ephemeral-storage: "66Gi"
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: arc-runners
+  namespace: arc-runners
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi}
+      default: {cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi}
+---
+# Runners get no Kubernetes API access: only DNS and the public internet, never cluster,
+# node, VCN or instance-metadata addresses.
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-github-runners
+  namespace: arc-runners
+spec:
+  order: 10
+  selector: all()
+  types: [Ingress, Egress]
+  ingress:
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: {{ $public }}
+    - action: Allow
+      protocol: UDP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: {{ $public }}
+    - action: Deny
+---
+# The controller and listener need the Kubernetes API and GitHub's HTTPS API only.
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-arc-systems
+  namespace: arc-systems
+spec:
+  order: 10
+  selector: all()
+  types: [Ingress, Egress]
+  ingress:
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: cloudlab-role != 'runner-router'
+      destination:
+        nets: [{{ join "/32, " $apiIps }}/32]
+        ports: [443, 6443]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: {{ $public }}
+        ports: [443]
+    - action: Deny
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: arc-example-app-github-app
+  namespace: arc-runners
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed GitHub App credentials" .Values.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: arc-example-app-github-app
+      namespace: arc-runners
+    type: Opaque
+{{- end }}

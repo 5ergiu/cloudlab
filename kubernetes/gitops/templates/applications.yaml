@@ -1,0 +1,609 @@
+{{- $repo := required "Operator supplies the private repository URL" .Values.repoURL -}}
+{{- $revision := "main" -}}
+{{- $images := .Files.Get "media-images.json" | mustFromJson -}}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-sealed-secrets
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://bitnami.github.io/sealed-secrets
+    chart: sealed-secrets
+    targetRevision: {{ .Values.platform.sealed.version | quote }}
+    helm:
+      releaseName: sealed-secrets
+      valuesObject:
+        {{- toYaml .Values.platform.sealed.values | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-metrics-server
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://kubernetes-sigs.github.io/metrics-server/
+    chart: metrics-server
+    targetRevision: {{ .Values.metricsServer.version | quote }}
+    helm:
+      releaseName: metrics-server
+      valuesObject:
+        {{- toYaml .Values.metricsServer.values | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- if .Values.storage.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-storage
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/storage
+    helm:
+      valuesObject:
+        {{- toYaml .Values.storage.values | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+{{- end }}
+{{- if .Values.backup.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-backup
+  namespace: argocd
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/backup
+    helm:
+      valuesObject:
+        {{- $backup := deepCopy .Values.backup.values }}
+        {{- $_ := set $backup "resticImage" $images.restic.image }}
+        {{- $_ := set $backup "pythonImage" $images.pythonGlibc.image }}
+        {{- toYaml $backup | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+{{- end }}
+{{- if .Values.apps.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/apps
+    helm:
+      valuesObject:
+        {{- $apps := deepCopy .Values.apps.values }}
+        {{- range $name := list "homeAssistant" "bitwarden" "n8n" }}
+          {{- if hasKey $apps $name }}
+            {{- $_ := set $apps $name (omit (index $apps $name) "image" "source") }}
+          {{- end }}
+        {{- end }}
+        {{- toYaml $apps | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- if .Values.observability.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-observability-bootstrap
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/observability
+    helm:
+      valuesObject:
+        enabled: true
+        beszelAgent:
+          enabled: {{ dig "beszelAgent" "enabled" false .Values.observability.values }}
+        encryptedData:
+          {{- toYaml .Values.observability.values.encryptedData | nindent 10 }}
+        beszelEncryptedData:
+          {{- toYaml .Values.observability.values.beszelEncryptedData | nindent 10 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-observability
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: {{ .Values.observability.chartVersion | quote }}
+    helm:
+      releaseName: cloudlab-monitoring
+      valuesObject:
+        {{- $monitoring := .Files.Get "observability-values.json" | mustFromJson }}
+        {{- $cpu := .Files.Get "cpu-throttling.yaml" | fromYaml }}
+        {{- if $cpu.Error }}{{ fail $cpu.Error }}{{ end }}
+        {{- mustMergeOverwrite (deepCopy $monitoring) $cpu | toYaml | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- if .Values.tailscale.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-tailscale-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/tailscale
+    helm:
+      valuesObject:
+        enabled: true
+        encryptedData:
+          {{- toYaml .Values.tailscale.values.encryptedData | nindent 10 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tailscale
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-tailscale
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://pkgs.tailscale.com/helmcharts
+    chart: tailscale-operator
+    targetRevision: {{ .Values.tailscale.chartVersion | quote }}
+    helm:
+      releaseName: tailscale-operator
+      valuesObject:
+        fullnameOverride: tailscale-operator
+        oauth:
+          clientId: ""
+          clientSecret: ""
+        oauthSecretVolume:
+          secret:
+            secretName: tailscale-operator-oauth
+        operatorConfig:
+          image:
+            repository: ghcr.io/tailscale/k8s-operator
+            digest: sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6
+          nodeSelector:
+            kubernetes.io/os: linux
+            kubernetes.io/arch: arm64
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+        proxyConfig:
+          image:
+            repository: ghcr.io/tailscale/tailscale
+            digest: sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+          defaultTags: "tag:k8s"
+          defaultProxyClass: cloudlab
+        installCRDs: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tailscale
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- if .Values.githubRunners.enabled }}
+{{- $runners := .Values.githubRunners }}
+{{- $arcCharts := "ghcr.io/actions/actions-runner-controller-charts" }}
+---
+# Public, credential-free OCI Helm repository registration for the ARC charts.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cloudlab-arc-charts
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+type: Opaque
+data:
+  type: {{ "helm" | b64enc }}
+  name: {{ "arc-charts" | b64enc }}
+  url: {{ $arcCharts | b64enc }}
+  enableOCI: {{ "true" | b64enc }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-github-runners-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/github-runners
+    helm:
+      valuesObject:
+        enabled: true
+        apiServerIps:
+          {{- toYaml (required "Private configuration supplies the Kubernetes API endpoint IPs" $runners.values.apiServerIps) | nindent 10 }}
+        encryptedData:
+          {{- toYaml (required "Operator supplies sealed GitHub App credentials" $runners.values.encryptedData) | nindent 10 }}
+        {{- with $runners.values.router }}
+        router:
+          {{- toYaml . | nindent 10 }}
+          image: {{ $images.pythonGlibc.image | quote }}
+        {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arc-runners
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-arc-controller
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $arcCharts }}
+    chart: gha-runner-scale-set-controller
+    targetRevision: {{ $runners.controllerChartVersion | quote }}
+    helm:
+      releaseName: arc-controller
+      valuesObject:
+        {{- toYaml $runners.controller | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arc-systems
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- range $name, $max := $runners.repositories }}
+{{- $scale := deepCopy $runners.scaleSet }}
+{{- if eq $name "cloudlab" }}
+{{- $spec := $scale.template.spec }}
+{{- $_ := set $spec "volumes" (list (dict "name" "tools" "emptyDir" (dict "sizeLimit" "128Mi"))) }}
+{{- $_ := set (first $spec.containers) "volumeMounts" (list (dict "name" "tools" "mountPath" "/tools" "readOnly" true)) }}
+{{- $_ := set $spec "initContainers" (list
+  (dict "name" "verify-arm64" "image" $images.pythonGlibc.image "command" (list "python" "-c" "import platform; assert platform.machine() == 'aarch64'"))
+  (dict "name" "restic" "image" $images.restic.image "command" (list "sh" "-ec" "cp /usr/bin/restic /tools/restic && /tools/restic version") "volumeMounts" (list (dict "name" "tools" "mountPath" "/tools")))) }}
+{{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-arc-{{ $name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ $.Values.project }}
+  source:
+    repoURL: {{ $arcCharts }}
+    chart: gha-runner-scale-set
+    targetRevision: {{ $runners.scaleSetChartVersion | quote }}
+    helm:
+      releaseName: {{ $name }}-oke
+      valuesObject:
+        githubConfigUrl: https://github.com/REPLACE_OWNER/{{ $name }}
+        runnerScaleSetName: {{ $name }}-oke
+        maxRunners: {{ $max }}
+        {{- toYaml $scale | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arc-runners
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- end }}
+{{- if .Values.robusta.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-robusta-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/robusta
+    helm:
+      valuesObject:
+        enabled: true
+        encryptedData:
+          {{- toYaml .Values.robusta.values.encryptedData | nindent 10 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: robusta
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-robusta
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://robusta-charts.storage.googleapis.com
+    chart: robusta
+    targetRevision: {{ .Values.robusta.chartVersion | quote }}
+    helm:
+      releaseName: robusta
+      valuesObject:
+        {{- .Files.Get "robusta-values.json" | mustFromJson | toYaml | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: robusta
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- if .Values.publicIngress.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-public-ingress
+  namespace: argocd
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/public-ingress
+    helm:
+      valuesObject:
+        {{- toYaml .Values.publicIngress.values | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+{{- end }}
+{{- if .Values.mediaOwnership.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-media-owned
+  namespace: argocd
+spec:
+  revisionHistoryLimit: 1
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/media-owned
+    helm:
+      valuesObject:
+        {{- $media := deepCopy .Values.mediaOwnership.values }}
+        {{- $pods := dict "plex" "plex" "qbittorrent" "qbittorrent" "weaver" "weaver" "scryer" "scryer" "cloudlab-vpn" "singBox" }}
+        {{- range $media.resources }}
+          {{- $name := .metadata.name }}
+          {{- if and (eq .kind "Pod") (hasKey $pods $name) }}
+            {{- $containerName := ternary "vpn" $name (eq $name "cloudlab-vpn") }}
+            {{- $pin := index $images (index $pods $name) }}
+            {{- $found := false }}
+            {{- range .spec.containers }}
+              {{- if eq .name $containerName }}
+                {{- $_ := set . "image" (required (printf "Missing image pin for %s" $name) $pin.image) }}
+                {{- $found = true }}
+              {{- end }}
+            {{- end }}
+            {{- if not $found }}
+              {{- fail (printf "Missing %s container in media Pod %s" $containerName $name) }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+        {{- toYaml $media | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+{{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-smb-rbac
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: {{ .Values.project }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ $revision | quote }}
+    path: kubernetes/smb-rbac
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudlab-smb-csi
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: {{ .Values.project }}
+  source:
+    repoURL: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-smb/master/charts
+    chart: csi-driver-smb
+    targetRevision: {{ .Values.platform.smb.version | quote }}
+    helm:
+      releaseName: csi-driver-smb
+      valuesObject:
+        {{- toYaml .Values.platform.smb.values | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true

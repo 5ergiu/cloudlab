@@ -1,0 +1,447 @@
+{{- if .Values.enabled }}
+{{- if and .Values.bitwarden.enabled (empty .Values.encryptedData.bitwarden.BW_INSTALLATION_ID) }}
+{{- fail "Bitwarden Lite requires a sealed official installation ID" }}
+{{- end }}
+{{- if and .Values.bitwarden.enabled (empty .Values.encryptedData.bitwarden.BW_INSTALLATION_KEY) }}
+{{- fail "Bitwarden Lite requires a sealed official installation key" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.N8N_ENCRYPTION_KEY) }}
+{{- fail "n8n requires an independently recoverable sealed encryption key" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.DISCORD_WEBHOOK_URL) }}
+{{- fail "n8n requires a sealed Discord webhook" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.GITHUB_READ_TOKEN) }}
+{{- fail "n8n requires a read-only sealed GitHub token" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.BACKUP_WEBHOOK_TOKEN) }}
+{{- fail "n8n requires a sealed backup webhook token" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.MEDIA_WEBHOOK_TOKEN) }}
+{{- fail "n8n requires a sealed media webhook token" }}
+{{- end }}
+{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.HOMEASSISTANT_WEBHOOK_TOKEN) }}
+{{- fail "n8n requires a sealed Home Assistant webhook token" }}
+{{- end }}
+{{- if .Values.homeAssistant.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: homeassistant
+  namespace: media
+spec:
+  type: ClusterIP
+  selector: {cloudlab-app: homeassistant}
+  ports:
+    - {name: http, protocol: TCP, port: 8123, targetPort: 8123}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: homeassistant
+  namespace: media
+spec:
+  order: 5
+  selector: cloudlab-app == 'homeassistant'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+        selector: >-
+          tailscale.com/managed == 'true' &&
+          tailscale.com/parent-resource == 'homeassistant' &&
+          tailscale.com/parent-resource-ns == 'media' &&
+          tailscale.com/parent-resource-type == 'ingress'
+      destination: {ports: [8123]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        selector: cloudlab-app == 'n8n'
+      destination: {ports: [8123]}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Deny
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homeassistant
+  namespace: media
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {cloudlab-app: homeassistant}
+  template:
+    metadata:
+      labels: {cloudlab-app: homeassistant, cloudlab-media: production}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: homeassistant
+          image: {{ .Values.homeAssistant.image | quote }}
+          command: ["python3", "-P", "-m", "homeassistant", "--config", "/config"]
+          env:
+            - {name: TZ, value: Europe/Bucharest}
+            - {name: PYTHONMALLOC, value: mimalloc}
+          ports:
+            - {name: http, containerPort: 8123, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: 8123}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: 8123}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 200m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config, subPath: production/homeassistant}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: media-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+{{- end }}
+{{- if .Values.bitwarden.enabled }}
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: bitwarden-lite
+  namespace: media
+spec:
+  encryptedData:
+    {{- toYaml .Values.encryptedData.bitwarden | nindent 4 }}
+  template:
+    metadata:
+      name: bitwarden-lite
+      namespace: media
+    type: Opaque
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bitwarden
+  namespace: media
+spec:
+  type: ClusterIP
+  selector: {cloudlab-app: bitwarden}
+  ports:
+    - {name: http, protocol: TCP, port: 8080, targetPort: 8080}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: bitwarden
+  namespace: media
+spec:
+  order: 5
+  selector: cloudlab-app == 'bitwarden'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [8080]}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Deny
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bitwarden
+  namespace: media
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {cloudlab-app: bitwarden}
+  template:
+    metadata:
+      labels: {cloudlab-app: bitwarden, cloudlab-media: production}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bitwarden
+          image: {{ .Values.bitwarden.image | quote }}
+          envFrom:
+            - secretRef: {name: bitwarden-lite}
+          env:
+            - {name: BW_DOMAIN, value: {{ .Values.bitwarden.domain | quote }}}
+            - {name: BW_DB_PROVIDER, value: sqlite}
+            - {name: BW_DB_FILE, value: /etc/bitwarden/vault.db}
+            - {name: BW_PORT_HTTP, value: "8080"}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          readinessProbe:
+            httpGet: {path: /api/alive, port: 8080}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /alive, port: 8080}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bitwarden, subPath: production/bitwarden}
+            - {name: tmp, mountPath: /tmp}
+            - {name: logs, mountPath: /var/log}
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: media-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: logs
+          emptyDir: {sizeLimit: 64Mi}
+{{- end }}
+{{- if .Values.n8n.enabled }}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: n8n
+  namespace: media
+spec:
+  order: 5
+  selector: cloudlab-app == 'n8n'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [5678]}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'argocd'
+        ports: [443, 8080]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        ports: [8123, 32400, 8080, 9090]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/16, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Deny
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: n8n-workflows
+  namespace: media
+data:
+  01-cloudlab-health-digest.json: |
+{{ .Files.Get "workflows/01-cloudlab-health-digest.json" | nindent 4 }}
+  02-backup-health.json: |
+{{ .Files.Get "workflows/02-backup-health.json" | nindent 4 }}
+  03-argo-drift-digest.json: |
+{{ .Files.Get "workflows/03-argo-drift-digest.json" | nindent 4 }}
+  04-renovate-ci-digest.json: |
+{{ .Files.Get "workflows/04-renovate-ci-digest.json" | nindent 4 }}
+  06-certificate-expiry.json: |
+{{ .Files.Get "workflows/06-certificate-expiry.json" | nindent 4 }}
+  07-home-assistant-events.json: |
+{{ .Files.Get "workflows/07-home-assistant-events.json" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: n8n
+  namespace: media
+spec:
+  type: ClusterIP
+  selector: {cloudlab-app: n8n}
+  ports:
+    - {name: http, protocol: TCP, port: 5678, targetPort: 5678}
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: n8n
+  namespace: media
+spec:
+  encryptedData:
+    {{- toYaml .Values.encryptedData.n8n | nindent 4 }}
+  template:
+    metadata:
+      name: n8n
+      namespace: media
+    type: Opaque
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n8n
+  namespace: media
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {cloudlab-app: n8n}
+  template:
+    metadata:
+      labels: {cloudlab-app: n8n, cloudlab-media: production}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: import-workflows
+          image: {{ .Values.n8n.image | quote }}
+          command: ["n8n", "import:workflow", "--separate", "--input=/workflows"]
+          envFrom:
+            - secretRef: {name: n8n}
+          env:
+            - {name: TZ, value: Europe/Bucharest}
+            - {name: N8N_USER_FOLDER, value: /home/node/.n8n}
+            - {name: N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS, value: "true"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /home/node/.n8n, subPath: production/n8n}
+            - {name: tmp, mountPath: /tmp}
+            - {name: workflows, mountPath: /workflows, readOnly: true}
+      containers:
+        - name: n8n
+          image: {{ .Values.n8n.image | quote }}
+          envFrom:
+            - secretRef: {name: n8n}
+          env:
+            - {name: TZ, value: Europe/Bucharest}
+            - {name: GENERIC_TIMEZONE, value: Europe/Bucharest}
+            - {name: N8N_PORT, value: "5678"}
+            - {name: N8N_PROTOCOL, value: http}
+            - {name: N8N_SECURE_COOKIE, value: "true"}
+            - {name: N8N_USER_FOLDER, value: /home/node/.n8n}
+            - {name: N8N_DEFAULT_BINARY_DATA_MODE, value: filesystem}
+            - {name: N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS, value: "true"}
+            - {name: N8N_BLOCK_ENV_ACCESS_IN_NODE, value: "false"}
+          ports:
+            - {name: http, containerPort: 5678, protocol: TCP}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 5678}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 5678}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /home/node/.n8n, subPath: production/n8n}
+            - {name: tmp, mountPath: /tmp}
+            - {name: workflows, mountPath: /workflows, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: media-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
+        - name: workflows
+          configMap: {name: n8n-workflows, defaultMode: 0444}
+{{- end }}
+{{- end }}

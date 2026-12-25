@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://raw.githubusercontent.com/projectcalico/calico/d95e175f6be5a0e8ed29645ac8faedf08bd800e7/manifests/calico-policy-only.yaml
+patches:
+  - path: oci-policy-only.yaml
+  - target:
+      kind: Deployment
+      name: calico-typha
+    patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: calico-typha
+        namespace: kube-system
+  - target:
+      kind: Service
+      name: calico-typha
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: calico-typha
+        namespace: kube-system

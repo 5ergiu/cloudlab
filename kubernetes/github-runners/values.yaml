@@ -1,0 +1,8 @@
+enabled: false
+# Private Kubernetes API endpoint IPs, discovered during private configuration.
+apiServerIps: []
+# Sealed GitHub App credentials for REPLACE_OWNER/example-app, prepared by values:prepare github-runners.
+encryptedData: {}
+# Optional Example App allowance router, enabled explicitly in private configuration.
+router: {}
+sengiEnabled: false

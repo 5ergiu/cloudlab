@@ -1,0 +1,224 @@
+repoURL: ""
+project: cloudlab
+storage:
+  enabled: false
+mediaOwnership:
+  enabled: false
+  values: {}
+silo:
+  enabled: false
+  tailnetEnabled: false
+publicIngress:
+  enabled: false
+  values: {}
+backup:
+  enabled: false
+  values: {}
+apps:
+  enabled: false
+  values: {}
+observability:
+  enabled: false
+  chartVersion: 93.5.0
+  chartSha256: "62e901ea0d3e0e13060231221914ee90d1499bccbb7958bba6adf42e075a0836"
+  values: {}
+tailscale:
+  enabled: false
+  chartVersion: 1.104.7
+  chartSha256: "55d1df3c16b2ac1871908b78f37b4c341b963b3bb626ab1c18ed48b69620ef8b"
+  values: {}
+githubRunners:
+  enabled: false
+  # Private sealed GitHub App data and API endpoint IPs come from private configuration.
+  values: {}
+  # Controller and scale-set charts must stay on the same release.
+  # renovate: datasource=docker depName=ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller
+  controllerChartVersion: 0.15.1
+  # renovate: datasource=docker depName=ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+  scaleSetChartVersion: 0.15.1
+  controller:
+    image:
+      repository: ghcr.io/actions/gha-runner-scale-set-controller
+      tag: 0.15.1@sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90
+    fullnameOverride: arc-controller
+    nodeSelector:
+      kubernetes.io/arch: arm64
+      kubernetes.io/os: linux
+    podSecurityContext:
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      capabilities:
+        drop: [ALL]
+    resources:
+      requests:
+        cpu: 25m
+        memory: 96Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
+    flags:
+      logLevel: info
+      logFormat: json
+      watchSingleNamespace: arc-runners
+      excludeLabelPropagationPrefixes:
+        - argocd.argoproj.io/
+  repositories:
+    example-app: 4
+    cloudlab: 1
+  scaleSet:
+    githubConfigSecret: arc-example-app-github-app
+    minRunners: 0
+    controllerServiceAccount:
+      namespace: arc-systems
+      name: arc-controller
+    listenerTemplate:
+      spec:
+        nodeSelector:
+          kubernetes.io/arch: arm64
+          kubernetes.io/os: linux
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+          - name: listener
+            securityContext:
+              allowPrivilegeEscalation: false
+              runAsNonRoot: true
+              runAsUser: 65532
+              runAsGroup: 65532
+              capabilities:
+                drop: [ALL]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 48Mi
+              limits:
+                cpu: 200m
+                memory: 128Mi
+    template:
+      spec:
+        priorityClassName: cloudlab-ci-runner
+        automountServiceAccountToken: false
+        enableServiceLinks: false
+        terminationGracePeriodSeconds: 30
+        nodeSelector:
+          kubernetes.io/arch: arm64
+          kubernetes.io/os: linux
+        securityContext:
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+            command: ["/home/runner/run.sh"]
+            resources:
+              requests:
+                cpu: 150m
+                memory: 1536Mi
+                ephemeral-storage: 3Gi
+              limits:
+                cpu: "2"
+                memory: 4Gi
+                ephemeral-storage: 16Gi
+metricsServer:
+  version: 3.14.0
+  values:
+    replicas: 1
+    apiService:
+      create: true
+      insecureSkipTLSVerify: true
+    nodeSelector:
+      kubernetes.io/arch: arm64
+      kubernetes.io/os: linux
+    resources:
+      requests:
+        cpu: 100m
+        memory: 200Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+robusta:
+  enabled: false
+  chartVersion: 0.54.0
+  chartSha256: "3bde79f8b95e9b785cd1442be3e4f63d33e5f43cfc9b24c6e417e549ee579e1b"
+  values: {}
+platform:
+  sealed:
+    version: 2.22.0
+    chartSha256: "1ed23bb224652aa6c8477979d4bddccd207205b27b12b120f62f360890c80606"
+    values:
+      fullnameOverride: sealed-secrets-controller
+      namespace: kube-system
+      image:
+        tag: 0.41.2@sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b
+      keyrenewperiod: "0"
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: arm64
+      resources:
+        requests:
+          cpu: 25m
+          memory: 48Mi
+        limits:
+          cpu: 250m
+          memory: 128Mi
+  smb:
+    version: 1.20.4
+    chartSha256: "27116d0a703d9b7dee87ae65a0ffc95d47dfa4092b0191f1bb7e7cab79abb7f0"
+    values:
+      controller:
+        replicas: 1
+        nodeSelector:
+          kubernetes.io/arch: arm64
+        resources:
+          csiProvisioner:
+            limits:
+              cpu: 200m
+          csiResizer:
+            limits:
+              cpu: 200m
+          livenessProbe:
+            limits:
+              cpu: 200m
+          smb:
+            limits:
+              cpu: 200m
+      node:
+        nodeSelector:
+          kubernetes.io/arch: arm64
+      linux:
+        resources:
+          livenessProbe:
+            limits:
+              cpu: 200m
+          nodeDriverRegistrar:
+            limits:
+              cpu: 200m
+          smb:
+            limits:
+              cpu: 200m
+      rbac:
+        create: false
+      windows:
+        enabled: false
+      feature:
+        enableInlineVolume: false
+      image:
+        smb:
+          tag: v1.20.4@sha256:74e049de9d3203b4a968f26c8b73d4b3b15b9c4705688330cfa7281ae5f7b727
+        csiProvisioner:
+          tag: v6.3.0@sha256:a4b0b1a37605b7b04a293e136edf7006ec1786a8eb3f4e5a945f81d667dcc371
+        csiResizer:
+          tag: v2.2.1@sha256:ea1d25e23479000c7e8eeb92d827df66258df4e482ca054c5e7ce3fc0f5c41a5
+        livenessProbe:
+          tag: v2.19.0@sha256:06da0d5b8908072f2e4522692aee8dc119fba7247a9658497e1153992cd777e9
+        nodeDriverRegistrar:
+          tag: v2.17.0@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad

@@ -1,0 +1,93 @@
+{{- if and .Values.enabled .Values.router }}
+{{- $router := .Values.router }}
+{{- if and $router.apply (not $router.freeOnlyConfirmed) }}
+{{- fail "Confirm free-only provider settings before enabling live runner writes" }}
+{{- end }}
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: example-app-runner-router
+  namespace: arc-systems
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed runner router credentials" $router.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: example-app-runner-router
+      namespace: arc-systems
+    type: Opaque
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-app-runner-router
+  namespace: arc-systems
+data:
+  route.py: |
+    {{- .Files.Get "route.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: example-app-runner-router
+  namespace: arc-systems
+spec:
+  schedule: "*/10 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 480
+      ttlSecondsAfterFinished: 1800
+      template:
+        metadata:
+          labels:
+            cloudlab-role: runner-router
+        spec:
+          priorityClassName: cloudlab-ci-runner
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: route
+              image: {{ required "Router Python image" $router.image | quote }}
+              command: ["python", "-B", "/router/route.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              env:
+                - {name: GITHUB_MONTHLY_USD, value: {{ required "Reviewed GitHub compute allowance" $router.githubMonthlyUsd | quote }}}
+                - {name: SENGI_ENABLED, value: {{ .Values.sengiEnabled | quote }}}
+                - {name: SENGI_MONTHLY_CREDITS, value: {{ required "Reviewed Sengi credits" $router.sengiMonthlyCredits | quote }}}
+                - {name: SENGI_CONNECTED_AT, value: {{ required "Sengi connection time" $router.sengiConnectedAt | quote }}}
+                - {name: BUILDPULSE_MONTHLY_CREDITS, value: {{ required "Reviewed BuildPulse base minutes" $router.buildpulseMonthlyCredits | quote }}}
+                - {name: BUILDPULSE_CONNECTED_AT, value: {{ required "BuildPulse connection time" $router.buildpulseConnectedAt | quote }}}
+                - {name: UBICLOUD_MONTHLY_CREDITS, value: {{ required "Reviewed Ubicloud runner credits" $router.ubicloudMonthlyCredits | quote }}}
+                - {name: UBICLOUD_CONNECTED_AT, value: {{ required "Ubicloud connection time" $router.ubicloudConnectedAt | quote }}}
+                - {name: ROUTER_APPLY, value: {{ $router.apply | default false | quote }}}
+                {{- range list "GITHUB_REPO_TOKEN" "GITHUB_BILLING_TOKEN" }}
+                - name: {{ . }}
+                  valueFrom:
+                    secretKeyRef: {name: example-app-runner-router, key: {{ . }}}
+                {{- end }}
+              volumeMounts:
+                - {name: router, mountPath: /router, readOnly: true}
+          volumes:
+            - name: router
+              configMap:
+                name: example-app-runner-router
+{{- end }}

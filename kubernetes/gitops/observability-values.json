@@ -1,0 +1,240 @@
+{
+  "fullnameOverride": "cloudlab-monitoring",
+  "global": {
+    "imageRegistry": ""
+  },
+  "defaultRules": {
+    "create": true,
+    "rules": {
+      "etcd": false,
+      "kubeControllerManager": false,
+      "kubeSchedulerAlerting": false,
+      "kubeSchedulerRecording": false,
+      "kubeProxy": false
+    }
+  },
+  "prometheusOperator": {
+    "enabled": true,
+    "nodeSelector": {
+      "kubernetes.io/arch": "arm64",
+      "kubernetes.io/os": "linux"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "50m",
+        "memory": "100Mi"
+      },
+      "limits": {
+        "cpu": "200m",
+        "memory": "256Mi"
+      }
+    },
+    "admissionWebhooks": {
+      "failurePolicy": "Ignore",
+      "enabled": true
+    }
+  },
+  "prometheus": {
+    "enabled": true,
+    "prometheusSpec": {
+      "replicas": 1,
+      "retention": "7d",
+      "retentionSize": "6GiB",
+      "walCompression": true,
+      "scrapeInterval": "60s",
+      "evaluationInterval": "60s",
+      "nodeSelector": {
+        "kubernetes.io/arch": "arm64",
+        "kubernetes.io/os": "linux"
+      },
+      "storageSpec": {
+        "emptyDir": {
+          "sizeLimit": "8Gi"
+        }
+      },
+      "resources": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "1Gi"
+        },
+        "limits": {
+          "cpu": "1",
+          "memory": "2Gi"
+        }
+      }
+    }
+  },
+  "alertmanager": {
+    "enabled": true,
+    "alertmanagerSpec": {
+      "replicas": 1,
+      "retention": "120h",
+      "nodeSelector": {
+        "kubernetes.io/arch": "arm64",
+        "kubernetes.io/os": "linux"
+      },
+      "storage": {
+        "emptyDir": {
+          "sizeLimit": "256Mi"
+        }
+      },
+      "secrets": ["cloudlab-observability"],
+      "resources": {
+        "requests": {
+          "cpu": "10m",
+          "memory": "64Mi"
+        },
+        "limits": {
+          "cpu": "100m",
+          "memory": "128Mi"
+        }
+      }
+    },
+    "config": {
+      "global": {
+        "resolve_timeout": "5m"
+      },
+      "route": {
+        "receiver": "discord",
+        "group_by": ["alertname", "namespace", "instance"],
+        "group_wait": "30s",
+        "group_interval": "5m",
+        "repeat_interval": "12h",
+        "routes": [
+          {
+            "receiver": "null",
+            "matchers": ["alertname=\"Watchdog\""]
+          },
+          {
+            "receiver": "null",
+            "matchers": ["severity=\"info\""]
+          },
+          {
+            "receiver": "null",
+            "matchers": ["severity=\"none\""]
+          },
+          {
+            "receiver": "null",
+            "matchers": [
+              "alertname=\"CPUThrottlingHigh\"",
+              "namespace=\"kube-system\"",
+              "pod=~\"oke-dataplane-observability-agent-.+|oke-node-problem-detector-.+\""
+            ]
+          },
+          {
+            "receiver": "robusta",
+            "matchers": ["cloudlab_enrichment=\"robusta\""],
+            "continue": true
+          },
+          {
+            "receiver": "discord",
+            "matchers": ["severity=~\"critical|warning\""],
+            "group_by": ["namespace", "severity"],
+            "continue": false
+          }
+        ]
+      },
+      "inhibit_rules": [
+        {
+          "source_matchers": ["severity=\"critical\""],
+          "target_matchers": ["severity=\"warning\""],
+          "equal": ["namespace", "alertname"]
+        }
+      ],
+      "receivers": [
+        {
+          "name": "null"
+        },
+        {
+          "name": "discord",
+          "discord_configs": [
+            {
+              "webhook_url_file": "/etc/alertmanager/secrets/cloudlab-observability/discord-webhook-url",
+              "send_resolved": true,
+              "username": "Cloudlab"
+            }
+          ]
+        },
+        {
+          "name": "robusta",
+          "webhook_configs": [
+            {
+              "url": "http://robusta-runner.robusta.svc.cluster.local:80/api/alerts",
+              "send_resolved": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "grafana": {
+    "enabled": false
+  },
+  "kube-state-metrics": {
+    "nodeSelector": {
+      "kubernetes.io/arch": "arm64",
+      "kubernetes.io/os": "linux"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "20m",
+        "memory": "64Mi"
+      },
+      "limits": {
+        "cpu": "100m",
+        "memory": "128Mi"
+      }
+    }
+  },
+  "prometheus-node-exporter": {
+    "nodeSelector": {
+      "kubernetes.io/arch": "arm64",
+      "kubernetes.io/os": "linux"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "20m",
+        "memory": "32Mi"
+      },
+      "limits": {
+        "cpu": "200m",
+        "memory": "64Mi"
+      }
+    }
+  },
+  "kubelet": {
+    "enabled": true,
+    "serviceMonitor": {
+      "interval": "60s",
+      "cAdvisorInterval": "30s",
+      "resourceInterval": "30s"
+    }
+  },
+  "kubeApiServer": {
+    "enabled": true
+  },
+  "kubeControllerManager": {
+    "enabled": false
+  },
+  "kubeScheduler": {
+    "enabled": false
+  },
+  "kubeEtcd": {
+    "enabled": false
+  },
+  "kubeProxy": {
+    "enabled": false
+  },
+  "coreDns": {
+    "enabled": true
+  },
+  "kubeDns": {
+    "enabled": false
+  },
+  "thanosRuler": {
+    "enabled": false
+  },
+  "windowsMonitoring": {
+    "enabled": false
+  }
+}

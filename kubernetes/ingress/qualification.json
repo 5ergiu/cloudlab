@@ -1,0 +1,7 @@
+{
+  "version": "v3.7.19",
+  "image": "docker.io/library/traefik@sha256:c9913a1db46a68ba0e72e9aa6cbb236dc1c33159f49b53d9ea20ad4df7b746c9",
+  "source": "https://github.com/traefik/traefik/releases/tag/v3.7.19",
+  "hostname": "plex.cloudlab.invalid",
+  "publicIngressEnabled": false
+}

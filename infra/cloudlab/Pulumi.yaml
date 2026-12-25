@@ -1,0 +1,7 @@
+name: cloudlab
+description: Qualified OCI Basic infrastructure and separately authorized storage/DNS
+runtime:
+  name: nodejs
+  options:
+    typescript: false
+main: ../../.build/cloudlab

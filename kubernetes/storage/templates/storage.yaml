@@ -1,0 +1,67 @@
+{{- range $name, $share := dict "writer" .Values.writer "reader" .Values.reader }}
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: smb-{{ $name }}
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  encryptedData:
+    {{- toYaml (required "Operator supplies sealed credentials" $share.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: smb-{{ $name }}
+      namespace: media
+    type: Opaque
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: media-{{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: media
+    name: media-{{ $name }}
+  mountOptions:
+    - seal
+    - vers=3.1.1
+    - noserverino
+    - cache=none
+    - uid=1000
+    - gid=1000
+    - file_mode=0660
+    - dir_mode=0770
+  csi:
+    driver: smb.csi.k8s.io
+    volumeHandle: {{ required "Operator supplies a unique share handle" $share.volumeHandle | quote }}
+    volumeAttributes:
+      source: {{ required "Operator supplies the qualified subaccount UNC" $share.source | quote }}
+    nodeStageSecretRef:
+      name: smb-{{ $name }}
+      namespace: media
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-{{ $name }}
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  storageClassName: ""
+  volumeName: media-{{ $name }}
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Ti
+---
+{{- end }}

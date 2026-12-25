@@ -1,0 +1,7 @@
+name: cloudlab-guardrails
+description: Administrative cloudlab IAM, aggregate quotas, and cost alerts
+runtime:
+  name: nodejs
+  options:
+    typescript: false
+main: ../../.build/guardrails

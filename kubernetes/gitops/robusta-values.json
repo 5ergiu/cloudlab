@@ -1,0 +1,149 @@
+{
+  "clusterName": "cloudlab",
+  "isSmallCluster": true,
+  "enablePrometheusStack": false,
+  "enableHolmesGPT": false,
+  "enableServiceMonitors": false,
+  "monitorHelmReleases": false,
+  "enabledManagedConfiguration": false,
+  "sendAdditionalTelemetry": false,
+  "runner": {
+    "enabled": true,
+    "image": "docker.io/robustadev/robusta-runner:0.54.0@sha256:432b4e1fc3b55b006faae38ef17a677834d210aea07470cca60c1326f3c03429",
+    "sendAdditionalTelemetry": false,
+    "revisionHistoryLimit": 3,
+    "nodeSelector": {
+      "kubernetes.io/arch": "arm64",
+      "kubernetes.io/os": "linux"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "100m",
+        "memory": "512Mi"
+      },
+      "limits": {
+        "cpu": "500m",
+        "memory": "512Mi"
+      }
+    },
+    "rbac": {
+      "namespaceScoped": false,
+      "disableCreateFromServiceAccount": true
+    },
+    "overrideClusterRoles": [
+      {
+        "apiGroups": [""],
+        "resources": ["configmaps"],
+        "resourceNames": ["scheduled-jobs"],
+        "verbs": ["get", "update", "patch"]
+      },
+      {
+        "apiGroups": [""],
+        "resources": ["configmaps"],
+        "verbs": ["create"]
+      },
+      {
+        "apiGroups": [""],
+        "resources": [
+          "pods",
+          "pods/log",
+          "pods/status",
+          "nodes",
+          "events",
+          "namespaces",
+          "persistentvolumes",
+          "persistentvolumeclaims",
+          "services"
+        ],
+        "verbs": ["get", "list", "watch"]
+      },
+      {
+        "apiGroups": ["apps"],
+        "resources": ["deployments", "daemonsets", "statefulsets", "replicasets"],
+        "verbs": ["get", "list", "watch", "patch"]
+      },
+      {
+        "apiGroups": ["events.k8s.io"],
+        "resources": ["events"],
+        "verbs": ["get", "list", "watch"]
+      },
+      {
+        "apiGroups": ["batch"],
+        "resources": ["jobs", "cronjobs"],
+        "verbs": ["get", "list", "watch"]
+      }
+    ],
+    "securityContext": {
+      "pod": {
+        "runAsNonRoot": true,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "fsGroup": 1000,
+        "seccompProfile": {
+          "type": "RuntimeDefault"
+        }
+      },
+      "container": {
+        "allowPrivilegeEscalation": false,
+        "readOnlyRootFilesystem": true,
+        "capabilities": {
+          "drop": ["ALL"]
+        }
+      }
+    },
+    "hardenedFs": false,
+    "containerSecurityContext": {
+      "allowPrivilegeEscalation": false,
+      "readOnlyRootFilesystem": true,
+      "capabilities": {
+        "drop": ["ALL"]
+      }
+    }
+  },
+  "kubewatch": {
+    "enabled": false
+  },
+  "globalConfig": {
+    "check_prometheus_flags": false,
+    "prometheus_url": "http://cloudlab-monitoring-prometheus.observability:9090",
+    "alertmanager_url": "http://cloudlab-monitoring-kube-prometheus-alertmanager.observability:9093"
+  },
+  "sinksConfig": [
+    {
+      "file_sink": {
+        "name": "cloudlab_findings",
+        "file_name": "/tmp/cloudlab-robusta-findings.json"
+      }
+    }
+  ],
+  "priorityBuiltinPlaybooks": [],
+  "builtinPlaybooks": [],
+  "platformPlaybooks": [],
+  "lightActions": [],
+  "customPlaybooks": [
+    {
+      "name": "CloudlabApprovedStatelessRemediation",
+      "triggers": [
+        {
+          "on_prometheus_alert": {
+            "alert_name": "CloudlabStatelessDeploymentRestartRequired",
+            "status": "firing",
+            "scope": {
+              "include": [
+                {
+                  "labels": ["cloudlab_remediation=approved_stateless_deployment"]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "actions": [
+        {
+          "rollout_restart": {}
+        }
+      ],
+      "stop": true
+    }
+  ]
+}

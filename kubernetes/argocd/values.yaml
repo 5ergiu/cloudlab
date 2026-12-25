@@ -1,0 +1,136 @@
+fullnameOverride: argocd
+global:
+  image:
+    repository: quay.io/argoproj/argocd
+    tag: v3.6.1@sha256:296e3d74f449b2ce45265613fcb68c18ed7366488360c8ea32f5f2a93d2e5c54
+  nodeSelector:
+    kubernetes.io/os: linux
+    kubernetes.io/arch: arm64
+  securityContext:
+    runAsNonRoot: true
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  networkPolicy:
+    create: false
+configs:
+  cm:
+    admin.enabled: true
+    url: https://localhost:8443
+    # The guarded media Pods are operator-owned with restartPolicy Never. Argo's built-in check
+    # reports a running Never Pod as Progressing forever, so judge it by its Ready condition.
+    resource.customizations.health.Pod: |
+      local hs = {}
+      local phase = obj.status and obj.status.phase or ""
+      if phase == "Failed" then
+        hs.status = "Degraded"
+        hs.message = (obj.status.reason or "Failed") .. ": " .. (obj.status.message or "")
+      elseif phase == "Succeeded" then
+        hs.status = "Healthy"
+        hs.message = "Pod completed"
+      elseif phase == "Running" then
+        local ready = false
+        for _, condition in ipairs(obj.status.conditions or {}) do
+          if condition.type == "Ready" and condition.status == "True" then ready = true end
+        end
+        if ready then
+          hs.status = "Healthy"
+          hs.message = "Pod is running and ready"
+        else
+          hs.status = "Progressing"
+          hs.message = "Waiting for the Pod to become ready"
+        end
+      else
+        hs.status = "Progressing"
+        hs.message = "Waiting for the Pod to start"
+      end
+      return hs
+  params:
+    server.insecure: false
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      cpu: 500m
+      memory: 2Gi
+  containerSecurityContext: &containerSecurity
+    runAsNonRoot: true
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  containerSecurityContext: *containerSecurity
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: false
+  extensions:
+    enabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  containerSecurityContext: *containerSecurity
+redis:
+  enabled: true
+  image:
+    repository: public.ecr.aws/docker/library/redis
+    tag: 8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  containerSecurityContext: *containerSecurity
+redis-ha:
+  enabled: false
+redisSecretInit:
+  enabled: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  securityContext:
+    runAsNonRoot: true
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext: *containerSecurity
+applicationSet:
+  replicas: 0
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 100m
+      memory: 256Mi
+  containerSecurityContext: *containerSecurity
+dex:
+  enabled: false
+notifications:
+  enabled: false
+commitServer:
+  enabled: false

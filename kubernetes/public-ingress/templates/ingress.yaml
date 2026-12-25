@@ -1,0 +1,360 @@
+{{- if .Values.enabled }}
+{{- $ports := .Files.Get "ports.json" | mustFromJson }}
+{{- $domain := required "domain" .Values.domain }}
+{{- $backends := dict
+  "plex" (dict "namespace" "media" "service" "plex" "port" 32400)
+  "scryer" (dict "namespace" "media" "service" "scryer" "port" 8080)
+  "qbittorrent" (dict "namespace" "media" "service" "qbittorrent" "port" 8080)
+  "weaver" (dict "namespace" "media" "service" "weaver" "port" 9090)
+  "beszel" (dict "namespace" "media" "service" "beszel" "port" 8090)
+  "prometheus" (dict "namespace" "observability" "service" "cloudlab-monitoring-prometheus" "port" 9090)
+  "alertmanager" (dict "namespace" "observability" "service" "cloudlab-monitoring-alertmanager" "port" 9093)
+  "uptime" (dict "namespace" "observability" "service" "uptime-kuma" "port" 3001)
+}}
+{{- $names := concat .Values.publicHosts .Values.adminHosts }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: traefik
+  namespace: ingress
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traefik-static
+  namespace: ingress
+data:
+  traefik.yaml: |
+    global:
+      checkNewVersion: false
+      sendAnonymousUsage: false
+    log:
+      level: INFO
+    ping:
+      entryPoint: ping
+    entryPoints:
+      ping:
+        address: ":8082"
+      websecure:
+        address: ":{{ $ports.target }}"
+        transport:
+          respondingTimeouts:
+            readTimeout: 0s
+            writeTimeout: 0s
+            idleTimeout: 600s
+    providers:
+      file:
+        filename: /config/dynamic.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traefik-dynamic
+  namespace: ingress
+data:
+  dynamic.yaml: |
+    tls:
+      certificates:
+        - certFile: /config/tls.crt
+          keyFile: /config/tls.key
+      stores:
+        default:
+          defaultCertificate:
+            certFile: /config/tls.crt
+            keyFile: /config/tls.key
+      options:
+        default:
+          minVersion: VersionTLS12
+          sniStrict: true
+    http:
+      middlewares:
+        secure-headers:
+          headers:
+            stsSeconds: 31536000
+            contentTypeNosniff: true
+            referrerPolicy: same-origin
+      routers:
+      {{- range .Values.publicHosts }}
+        {{ . }}:
+          rule: Host(`{{ . }}.{{ $domain }}`)
+          entryPoints: [websecure]
+          service: {{ . }}
+          middlewares: [secure-headers]
+          tls: {}
+      {{- end }}
+      services:
+      {{- range $names }}
+      {{- $backend := index $backends . }}
+        {{ . }}:
+          loadBalancer:
+            passHostHeader: true
+            servers:
+              - url: http://{{ $backend.service }}.{{ $backend.namespace }}.svc.cluster.local:{{ $backend.port }}
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik
+  namespace: ingress
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      cloudlab-role: ingress
+  template:
+    metadata:
+      labels:
+        cloudlab-role: ingress
+      annotations:
+        checksum/config: {{ toJson .Values | sha256sum }}
+    spec:
+      serviceAccountName: traefik
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: traefik
+          image: {{ required "image" .Values.image | quote }}
+          args: ["--configFile=/static/traefik.yaml"]
+          ports:
+            - {name: websecure, containerPort: {{ $ports.target }}}
+            - {name: ping, containerPort: 8082}
+          readinessProbe:
+            httpGet: {path: /ping, port: ping}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /ping, port: ping}
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: static, mountPath: /static, readOnly: true}
+            - {name: dynamic, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: static
+          configMap: {name: traefik-static}
+        - name: dynamic
+          projected:
+            sources:
+              - configMap: {name: traefik-dynamic}
+              - secret:
+                  name: public-ingress-tls
+                  items:
+                    - {key: tls.crt, path: tls.crt}
+                    - {key: tls.key, path: tls.key}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: media-ingress
+  namespace: ingress
+  annotations:
+    oci.oraclecloud.com/load-balancer-type: nlb
+    oci-network-load-balancer.oraclecloud.com/subnet: {{ required "nlb.subnetId" .Values.nlb.subnetId | quote }}
+    oci-network-load-balancer.oraclecloud.com/oci-network-security-groups: {{ required "nlb.nsgId" .Values.nlb.nsgId | quote }}
+    oci-network-load-balancer.oraclecloud.com/is-preserve-source: "true"
+    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: None
+    oci.oraclecloud.com/security-rule-management-mode: None
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  healthCheckNodePort: {{ $ports.health }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [IPv4]
+  selector:
+    cloudlab-role: ingress
+  ports:
+    - {name: https, protocol: TCP, port: {{ $ports.https }}, targetPort: {{ $ports.target }}, nodePort: {{ $ports.node }}}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress
+  namespace: ingress
+spec:
+  order: 5
+  selector: cloudlab-role == 'ingress'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      destination: {ports: [{{ $ports.target }}]}
+    - action: Allow
+      protocol: TCP
+      destination: {ports: [8082]}
+      source: {nets: ["10.42.0.0/16"]}
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        selector: cloudlab-app == 'plex'
+        ports: [32400]
+    - action: Deny
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-public-plex-backend
+  namespace: media
+spec:
+  order: 5
+  selector: "cloudlab-app == 'plex'"
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+        selector: "cloudlab-role == 'ingress'"
+      destination: {ports: [32400]}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress-backends
+  namespace: media
+spec:
+  order: 5
+  selector: cloudlab-app in {'plex','scryer','qbittorrent','weaver'}
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [32400, 8080, 9090]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: "app == 'uptime-kuma'"
+      destination: {ports: [32400, 8080, 9090]}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress-beszel
+  namespace: media
+spec:
+  order: 5
+  selector: app == 'beszel'
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [8090]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: "app == 'uptime-kuma'"
+      destination: {ports: [8090]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'media'
+        selector: "app == 'beszel-agent'"
+      destination: {ports: [8090]}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress-prometheus
+  namespace: observability
+spec:
+  order: 5
+  selector: app.kubernetes.io/name == 'prometheus'
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        nets: [10.42.0.10/32, 10.42.1.20/32]
+      destination: {ports: [9090]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [9090]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: "app == 'uptime-kuma'"
+      destination: {ports: [9090]}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress-alertmanager
+  namespace: observability
+spec:
+  order: 5
+  selector: app.kubernetes.io/name == 'alertmanager'
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'tailscale'
+      destination: {ports: [9093]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: "app.kubernetes.io/name == 'prometheus'"
+      destination: {ports: [9093, 8080]}
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: "app == 'uptime-kuma'"
+      destination: {ports: [9093]}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudlab-ingress-uptime
+  namespace: observability
+spec:
+  order: 5
+  selector: app == 'uptime-kuma'
+  types: [Ingress]
+  ingress:
+{{- end }}

@@ -1,0 +1,237 @@
+{{- if .Values.enabled }}
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: cloudlab-backup
+  namespace: media
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  encryptedData:
+    {{- if .Values.healthchecks.enabled }}
+    {{- $_ := required "Enabled Healthchecks heartbeat requires sealed HC_PING_ID" .Values.encryptedData.HC_PING_ID }}
+    {{- end }}
+    {{- toYaml (required "Operator supplies sealed credentials" .Values.encryptedData) | nindent 4 }}
+  template:
+    metadata:
+      name: cloudlab-backup
+      namespace: media
+    type: Opaque
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: application-config-backup-scripts
+  namespace: media
+data:
+  backup_check.py: |
+    {{- .Files.Get "backup_check.py" | nindent 4 }}
+  snapshot.py: |
+    """Consistent copies of every SQLite database using the online backup API (no app pause)."""
+    import os
+    import sqlite3
+    import sys
+    from pathlib import Path
+
+    source, target = Path("/config"), Path("/stage")
+    count = 0
+    for path in sorted(source.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.suffix not in (".db", ".sqlite", ".sqlite3"):
+            continue
+        relative = path.relative_to(source)
+        if any(part in ("Cache", "Logs", "Crash Reports", "Codecs", "Updates") for part in relative.parts):
+            continue
+        with path.open("rb") as stream:
+            if stream.read(16) != b"SQLite format 3\x00":
+                continue
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        origin = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        copy = sqlite3.connect(destination)
+        try:
+            origin.backup(copy)
+            try:
+                check = copy.execute("pragma integrity_check").fetchone()[0]
+            except sqlite3.OperationalError as error:
+                # Plex registers a custom FTS tokenizer that stock SQLite cannot load; the page-level
+                # backup is still consistent, so verify the copy opens and its schema is readable.
+                if "tokenizer" not in str(error):
+                    raise
+                copy.execute("select count(*) from sqlite_master").fetchone()
+                check = "ok" if copy.execute("pragma page_count").fetchone()[0] > 0 else "empty"
+            if check != "ok":
+                sys.exit(f"Snapshot integrity check failed for {relative}")
+        finally:
+            copy.close()
+            origin.close()
+        count += 1
+    beszel = source / "beszel"
+    if beszel.exists() and not (target / "beszel/data.db").is_file():
+        sys.exit("Beszel consistent database snapshot is missing")
+    if count == 0:
+        sys.exit("No databases were captured; refusing an empty consistent snapshot")
+    print(f"captured {count} databases")
+  backup.sh: |
+    #!/bin/sh
+    set -eu
+    fail() { echo "backup failed: $1" >&2; exit 1; }
+    export RESTIC_CACHE_DIR=/tmp/restic-cache
+    restic cat config >/dev/null 2>&1 || restic init || fail "repository unreachable or not initialised"
+    restic unlock || fail "stale lock cleanup"
+    restic backup /config /stage --host cloudlab --tag configs --exclude-caches \
+      --exclude '/config/**/*.db' --exclude '/config/**/*.db-wal' --exclude '/config/**/*.db-shm' \
+      --exclude '/config/**/*.db-journal' \
+      --exclude '/config/**/*.sqlite' \
+      --exclude '/config/**/*.sqlite-wal' \
+      --exclude '/config/**/*.sqlite-shm' \
+      --exclude '/config/**/*.sqlite-journal' \
+      --exclude '/config/**/*.sqlite3' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Cache' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Logs' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Crash Reports' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Diagnostics' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Codecs' \
+      --exclude '/config/plex/Library/Application Support/Plex Media Server/Updates' \
+      --exclude '/config/scryer/cache' \
+      --exclude '/config/production/n8n/**/cache' \
+      --exclude '/config/production/n8n/**/temp' \
+      --exclude '/config/production/bitwarden/logs' \
+      || fail "restic backup"
+    restic forget --host cloudlab --tag configs --keep-daily 7 --keep-weekly 5 --keep-monthly 12 --prune \
+      || fail "retention (forget/prune)"
+    restic check --read-data-subset=5% || fail "repository check"
+    echo "backup and repository check passed"
+  {{- if .Values.healthchecks.enabled }}
+  ping_healthchecks.py: |
+    {{- .Files.Get "ping_healthchecks.py" | nindent 4 }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: application-config-backup
+  namespace: media
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  timeZone: {{ .Values.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 5400
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            cloudlab-role: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: snapshot
+              image: {{ required "pythonImage" .Values.pythonImage | quote }}
+              command: ["python", "-B", "/scripts/snapshot.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - {name: state, mountPath: /config, subPath: production}
+                - {name: stage, mountPath: /stage}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          {{- if not .Values.healthchecks.enabled }}
+          containers:
+          {{- end }}
+            - name: restic
+              image: {{ required "resticImage" .Values.resticImage | quote }}
+              command: ["/bin/sh", "/scripts/backup.sh"]
+              env:
+                {{- include "backup.resticEnv" . | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: "1", memory: 768Mi}
+              volumeMounts:
+                - {name: state, mountPath: /config, subPath: production, readOnly: true}
+                - {name: stage, mountPath: /stage, readOnly: true}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          {{- if .Values.healthchecks.enabled }}
+          containers:
+            - name: healthchecks
+              image: {{ required "pythonImage" .Values.pythonImage | quote }}
+              command: ["python", "-B", "/scripts/ping_healthchecks.py"]
+              env:
+                - name: HC_PING_ID
+                  valueFrom:
+                    secretKeyRef: {name: cloudlab-backup, key: HC_PING_ID}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          {{- end }}
+          volumes:
+            - name: state
+              persistentVolumeClaim: {claimName: media-config}
+            - name: stage
+              emptyDir: {sizeLimit: 2Gi}
+            - name: tmp
+              emptyDir: {sizeLimit: 1Gi}
+            - name: scripts
+              configMap: {name: application-config-backup-scripts, defaultMode: 0555}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: application-config-backup
+  namespace: media
+spec:
+  order: 5
+  selector: cloudlab-role == 'backup'
+  types: [Ingress, Egress]
+  ingress:
+    - action: Deny
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets: [0.0.0.0/0]
+        notNets: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+        ports: [443]
+    - action: Deny
+{{- end }}

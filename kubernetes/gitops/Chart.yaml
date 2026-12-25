@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-platform
+description: Bounded platform Applications; Argo bootstrap and private inputs stay operator-owned.
+type: application
+version: 0.1.0

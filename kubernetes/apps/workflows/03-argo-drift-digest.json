@@ -1,0 +1,111 @@
+{
+  "name": "Argo drift digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "name": "Periodic drift check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://argocd-server.argocd.svc.cluster.local:443/api/v1/applications",
+        "options": {
+          "allowUnauthorizedCerts": false,
+          "timeout": 15000
+        }
+      },
+      "name": "Read Argo state",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const persistent=['OutOfSync','Degraded','Unknown']; const bad=($json.items||[]).map(a=>({name:a.metadata?.name,sync:a.status?.sync?.status||'Unknown',health:a.status?.health?.status||'Unknown'})).filter(a=>persistent.includes(a.sync)||persistent.includes(a.health)); const badKey=bad.map(a=>a.name+':'+a.sync+'/'+a.health).sort().join('|'); return [{json:{bad,badKey,dedupeKey:'argo-drift:'+badKey,send:bad.length>0,resolved:bad.length===0}}];"
+      },
+      "name": "Deduplicate persistent drift",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({content:($json.resolved?'Resolved: Argo drift/degraded state cleared':$json.bad.map(a=>a.name+': '+a.sync+'/'+a.health).join('\\n'))}) }}"
+      },
+      "name": "Discord drift or resolved",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Periodic drift check": {
+      "main": [
+        [
+          {
+            "node": "Read Argo state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Argo state": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate persistent drift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate persistent drift": {
+      "main": [
+        [
+          {
+            "node": "Discord drift or resolved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionTimeout": 180,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  }
+}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-github-runners
+description: Namespaces, limits, network boundary and sealed GitHub App credentials for ARC runners
+type: application
+version: 0.1.0

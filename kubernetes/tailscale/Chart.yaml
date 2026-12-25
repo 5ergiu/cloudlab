@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-tailscale
+description: Tailnet-only ingress for Cloudlab administrative and media services
+type: application
+version: 0.1.0

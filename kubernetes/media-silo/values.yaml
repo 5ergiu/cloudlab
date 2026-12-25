@@ -1,0 +1,4 @@
+image: ghcr.io/silo-server/silo-server:build-3818@sha256:0bc845ab5fcec5e8004fc00a3e273c61007ebb22b87179283808d40e03f6ebe2
+# Enable only after creating the owner over a local port-forward.
+tailnet:
+  enabled: false

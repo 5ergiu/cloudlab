@@ -1,0 +1,80 @@
+{
+  "name": "Backup health",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "backup-health",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "name": "Authenticated backup callback",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$json.body||{}; if(!['success','failure'].includes(input.status)) throw new Error('Invalid backup status'); const detail=typeof input.detail==='string'?input.detail.slice(0,300):''; if(/(password|secret|token|key)/i.test(detail)) throw new Error('Secret-like diagnostic rejected'); return [{json:{dedupeKey:'backup-'+input.status,status:input.status,snapshotId:typeof input.snapshotId==='string'?input.snapshotId.slice(0,64):'unknown',detail}}];"
+      },
+      "name": "Validate and redact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({content:'Backup '+$json.status+'; snapshot '+$json.snapshotId+($json.detail?'\\n'+$json.detail:'')}) }}"
+      },
+      "name": "Discord backup result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Authenticated backup callback": {
+      "main": [
+        [
+          {
+            "node": "Validate and redact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and redact": {
+      "main": [
+        [
+          {
+            "node": "Discord backup result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionTimeout": 120,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  }
+}

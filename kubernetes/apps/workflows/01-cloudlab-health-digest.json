@@ -1,0 +1,111 @@
+{
+  "name": "Daily Cloudlab health digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "name": "Daily schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://argocd-server.argocd.svc.cluster.local:443/api/v1/applications",
+        "options": {
+          "allowUnauthorizedCerts": false,
+          "timeout": 15000
+        }
+      },
+      "name": "Argo applications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const apps=($json.items||[]).map(a=>({name:a.metadata?.name,sync:a.status?.sync?.status||'Unknown',health:a.status?.health?.status||'Unknown'})); return [{json:{dedupeKey:'cloudlab-health-daily',summary:'Cloudlab health digest',apps,include:['Plex identity','backup job','certificate expiry','worker disk pressure','recent CI']}}];"
+      },
+      "name": "Build redacted digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({content:$json.summary+'\\n'+$json.apps.map(a=>a.name+': '+a.sync+'/'+a.health).join('\\n')}) }}"
+      },
+      "name": "Discord digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Daily schedule": {
+      "main": [
+        [
+          {
+            "node": "Argo applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Argo applications": {
+      "main": [
+        [
+          {
+            "node": "Build redacted digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build redacted digest": {
+      "main": [
+        [
+          {
+            "node": "Discord digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  }
+}

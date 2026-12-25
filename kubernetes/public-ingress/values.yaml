@@ -1,0 +1,19 @@
+enabled: false
+domain: ""
+image: ""
+nlb:
+  subnetId: ""
+  nsgId: ""
+# Plex is public. Administrative and media applications are exposed only by
+# Tailscale Ingress resources managed in the tailscale chart.
+publicHosts: [plex]
+adminHosts: []
+# In-cluster certificate renewal (DNS-01). The scoped Cloudflare token and the webhook arrive as sealed ciphertext.
+renewal:
+  enabled: false
+  schedule: "15 4 * * *"
+  legoImage: ""
+  pythonImage: ""
+  email: ""
+  apiIps: []
+  encryptedData: {}

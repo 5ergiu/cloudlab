@@ -1,0 +1,19 @@
+enabled: false
+homeAssistant:
+  enabled: false
+  image: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:ee500645d61b5483d0b05eebd4f2de22c390618ec178df0e1114a77d40d6d650
+  source: https://github.com/home-assistant/core/releases/tag/2026.11.3
+bitwarden:
+  enabled: false
+  smtpEgress: false
+  image: ghcr.io/bitwarden/lite:2026.11.0@sha256:186ee9da1d0b87234807a0d0e724c389c11a64c41185540c5a4283a13a0a329f
+  source: https://github.com/bitwarden/self-host/releases/tag/v2026.11.0
+  domain: bitwarden.tailnet.example.invalid
+n8n:
+  enabled: false
+  image: ghcr.io/n8n-io/n8n:2.49.6@sha256:e2e72da5e31f52ff38d5c49d2c2b498cab0611523f53e5b4141b821b46e66c5a
+  source: https://github.com/n8n-io/n8n/releases/tag/n8n%402.49.6
+  pythonImage: ""
+encryptedData:
+  bitwarden: {}
+  n8n: {}

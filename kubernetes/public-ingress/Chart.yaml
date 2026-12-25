@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-public-ingress
+version: 0.1.0
+description: Single Traefik entry point behind the one approved NLB (Let's Encrypt TLS-ALPN-01, no cloud credentials)
+type: application

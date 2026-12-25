@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cloudlab-storage
+description: Retained static SMB bindings and encrypted application credentials, without media workloads.
+type: application
+version: 0.1.0
