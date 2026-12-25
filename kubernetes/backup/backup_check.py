@@ -71,6 +71,7 @@ def silo_backup_check(root):
     backup_root = root / SILO_BACKUPS
     if not backup_root.resolve().is_relative_to(root.resolve()):
         raise ValueError("Silo backup folder resolves outside the snapshot")
+    newest = None
     for path in backup_root.glob("*/*/manifest.json"):
         if path.is_symlink() or not path.resolve().is_relative_to(backup_root.resolve()):
             continue
@@ -79,6 +80,9 @@ def silo_backup_check(root):
             if (manifest["format"] != "silo-backup" or manifest["kind"] == "before-upgrade"
                     or manifest.get("encrypted") or snapshot_age_failure(manifest["completed_at"])):
                 continue
+            completed_at = manifest["completed_at"]
+            if newest and snapshot_instant(completed_at) <= snapshot_instant(newest["completedAt"]):
+                continue
             objects = {entry["name"]: entry for entry in manifest["objects"]}
             if not {"db.dump", "blobs.tar"}.issubset(objects) or not objects.keys() <= {
                 "db.dump", "blobs.tar", "restore-set.tar"
@@ -86,7 +90,7 @@ def silo_backup_check(root):
                 continue
             for name, metadata in objects.items():
                 file = path.parent / name
-                if file.is_symlink() or not file.is_file() or file.stat().st_size != metadata["size_bytes"]:
+                if file.is_symlink() or not file.is_file() or file.stat().st_size != metadata["size"]:
                     break
                 with file.open("rb") as stream:
                     if name == "db.dump" and stream.read(5) != b"PGDMP":
@@ -95,10 +99,10 @@ def silo_backup_check(root):
                     if file_digest(stream, "sha256").hexdigest() != metadata["sha256"]:
                         break
             else:
-                return {"integrity": "ok-native-archive", "completedAt": manifest["completed_at"]}
+                newest = {"integrity": "ok-native-archive", "completedAt": completed_at}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    return None
+    return newest
 
 
 def verify_restore(root):

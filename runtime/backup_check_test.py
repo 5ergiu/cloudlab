@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -100,13 +100,21 @@ class BackupCheckTest(unittest.TestCase):
             objects = []
             for name, data in {"db.dump": b"PGDMPfixture", "blobs.tar": b"fixture tar"}.items():
                 (backup / name).write_bytes(data)
-                objects.append({"name": name, "size_bytes": len(data), "sha256": sha256(data).hexdigest()})
+                objects.append({"name": name, "size": len(data), "sha256": sha256(data).hexdigest()})
+            now = datetime.now(timezone.utc)
+            older = (now - timedelta(hours=1)).isoformat()
             manifest = {"format": "silo-backup", "kind": "manual", "objects": objects,
-                        "completed_at": datetime.now(timezone.utc).isoformat()}
+                        "completed_at": older}
             (backup / "manifest.json").write_text(json.dumps(manifest))
+            newer = shutil.copytree(backup, backup.with_name("newer"))
+            manifest["completed_at"] = now.isoformat()
+            (newer / "manifest.json").write_text(json.dumps(manifest))
             report = verify_restore(root)
             self.assertEqual(report["failures"], [])
-            self.assertEqual(report["databases"]["silo"]["integrity"], "ok-native-archive")
+            self.assertEqual(report["databases"]["silo"], {
+                "integrity": "ok-native-archive", "completedAt": now.isoformat()})
+            (newer / "db.dump").write_bytes(b"PGDMPchanged")
+            self.assertEqual(verify_restore(root)["databases"]["silo"]["completedAt"], older)
             (backup / "db.dump").write_bytes(b"PGDMPchanged")
             self.assertEqual(verify_restore(root)["failures"], [failure])
 
