@@ -1,6 +1,8 @@
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
+import json
 import os
 import secrets
 import shutil
@@ -14,6 +16,7 @@ from kubernetes.backup.backup_check import (
     OPTIONAL_DATABASES,
     REQUIRED_DATABASES,
     REQUIRED_FILES,
+    SILO_BACKUPS,
     latest_snapshot,
     snapshot_age_failure,
     verify_restore,
@@ -85,6 +88,27 @@ class BackupCheckTest(unittest.TestCase):
             key.symlink_to(root.parent / "outside")
             with self.assertRaisesRegex(ValueError, "outside"):
                 verify_restore(root)
+
+    def test_silo_requires_a_recent_native_archive_with_matching_checksums(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build(root)
+            backup = root / SILO_BACKUPS / "server" / "manual"
+            backup.mkdir(parents=True)
+            failure = "silo: no recent complete native backup passed archive verification"
+            self.assertEqual(verify_restore(root)["failures"], [failure])
+            objects = []
+            for name, data in {"db.dump": b"PGDMPfixture", "blobs.tar": b"fixture tar"}.items():
+                (backup / name).write_bytes(data)
+                objects.append({"name": name, "size_bytes": len(data), "sha256": sha256(data).hexdigest()})
+            manifest = {"format": "silo-backup", "kind": "manual", "objects": objects,
+                        "completed_at": datetime.now(timezone.utc).isoformat()}
+            (backup / "manifest.json").write_text(json.dumps(manifest))
+            report = verify_restore(root)
+            self.assertEqual(report["failures"], [])
+            self.assertEqual(report["databases"]["silo"]["integrity"], "ok-native-archive")
+            (backup / "db.dump").write_bytes(b"PGDMPchanged")
+            self.assertEqual(verify_restore(root)["failures"], [failure])
 
     def test_complete_restore_passes(self):
         with tempfile.TemporaryDirectory() as directory:

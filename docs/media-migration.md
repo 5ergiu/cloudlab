@@ -23,4 +23,11 @@ isolated directory and verify the data before touching the active claim. Pause
 writers before replacing live configuration. Preserve the previous files until
 the recovered services pass startup, storage, and client checks.
 
+Silo creates its own logical database and asset backups. Keep its scheduled
+backups enabled and verify a completed archive before relying on recovery. The
+config backup includes Silo's local backup artifacts and excludes its live
+PostgreSQL directory, lock file, Redis and Meilisearch data. The isolated
+restore checks the native archive's object sizes and checksums. Restoring those
+objects to disk is separate from loading the Silo database into a test server.
+
 Keep recovery credentials and backup destinations outside the repository.

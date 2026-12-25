@@ -1,6 +1,7 @@
 """Checks for a restored production config snapshot (layout of kubernetes/backup)."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from hashlib import file_digest
 from pathlib import Path
 import json
 import os
@@ -13,6 +14,8 @@ import xml.etree.ElementTree as ElementTree
 
 MAX_RESTORE_BYTES = 4 * 1024**3
 MAX_AGE = timedelta(hours=36)
+SILO_DATA = Path("config/silo/silo")
+SILO_BACKUPS = SILO_DATA / "artwork/backups"
 PLEX = Path("plex/Library/Application Support/Plex Media Server")
 REQUIRED_FILES = {
     "plex": Path("config") / PLEX / "Preferences.xml",
@@ -63,6 +66,41 @@ def database_check(path, *, plex=False):
     return {"tables": tables, "integrity": result if result in ("ok", "ok-schema-only") else "failed"}
 
 
+def silo_backup_check(root):
+    """Find a recent native backup with an intact PostgreSQL archive and blobs."""
+    backup_root = root / SILO_BACKUPS
+    if not backup_root.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Silo backup folder resolves outside the snapshot")
+    for path in backup_root.glob("*/*/manifest.json"):
+        if path.is_symlink() or not path.resolve().is_relative_to(backup_root.resolve()):
+            continue
+        try:
+            manifest = json.loads(path.read_text())
+            if (manifest["format"] != "silo-backup" or manifest["kind"] == "before-upgrade"
+                    or manifest.get("encrypted") or snapshot_age_failure(manifest["completed_at"])):
+                continue
+            objects = {entry["name"]: entry for entry in manifest["objects"]}
+            if not {"db.dump", "blobs.tar"}.issubset(objects) or not objects.keys() <= {
+                "db.dump", "blobs.tar", "restore-set.tar"
+            }:
+                continue
+            for name, metadata in objects.items():
+                file = path.parent / name
+                if file.is_symlink() or not file.is_file() or file.stat().st_size != metadata["size_bytes"]:
+                    break
+                with file.open("rb") as stream:
+                    if name == "db.dump" and stream.read(5) != b"PGDMP":
+                        break
+                    stream.seek(0)
+                    if file_digest(stream, "sha256").hexdigest() != metadata["sha256"]:
+                        break
+            else:
+                return {"integrity": "ok-native-archive", "completedAt": manifest["completed_at"]}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
 def verify_restore(root):
     root = Path(root)
     failures, databases = [], {}
@@ -107,6 +145,12 @@ def verify_restore(root):
             failures.append("beszel: missing or empty hub identity")
     for app, relative in OPTIONAL_DATABASES.items():
         check_database(app, root / relative, required=(root / "config" / app).is_dir())
+    if (root / SILO_DATA).is_dir():
+        silo = silo_backup_check(root)
+        if silo is None:
+            failures.append("silo: no recent complete native backup passed archive verification")
+        else:
+            databases["silo"] = silo
     files = sum(1 for path in root.rglob("*") if path.is_file())
     return {"files": files, "databases": databases, "failures": failures}
 

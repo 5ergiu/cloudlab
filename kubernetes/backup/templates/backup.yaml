@@ -93,6 +93,10 @@ data:
       --exclude '/config/plex/Library/Application Support/Plex Media Server/Codecs' \
       --exclude '/config/plex/Library/Application Support/Plex Media Server/Updates' \
       --exclude '/config/scryer/cache' \
+      --exclude '/config/silo/.postgres.lock' \
+      --exclude '/config/silo/postgres' \
+      --exclude '/config/silo/redis' \
+      --exclude '/config/silo/meilisearch' \
       --exclude '/config/production/n8n/**/cache' \
       --exclude '/config/production/n8n/**/temp' \
       --exclude '/config/production/bitwarden/logs' \
