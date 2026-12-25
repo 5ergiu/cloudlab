@@ -24,7 +24,7 @@ except ModuleNotFoundError as error:
     sys.exit("Cloudlab OCI SDK is missing. See docs/operations.md#local-toolchain.")
 
 os.umask(0o077)
-private = Path.home() / ".config/cloudlab-example"
+private = Path.home() / ".config/cloudlab"
 settings = json.loads((private / "settings.json").read_text())
 foundation = json.loads((private / "foundation-review.json").read_text())
 now = datetime.now(timezone.utc)

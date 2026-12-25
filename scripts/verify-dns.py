@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 KUBECONFIG = PRIVATE / "kubeconfig"
 
 
@@ -34,6 +34,7 @@ def kubectl(*args):
 
 settings = json.loads((PRIVATE / "settings.json").read_text())
 dns = settings["dns"]
+domain = settings["deployment"]["domain"]
 if not dns["enabled"]:
     fail("DNS is disabled in the private settings")
 
@@ -62,7 +63,7 @@ dig = shutil.which("dig")
 if not dig:
     fail("dig is unavailable")
 
-hostnames = [f"{hostname}.cloudlab.example.invalid" for hostname in dns["hostnames"]]
+hostnames = [f"{hostname}.{domain}" for hostname in dns["hostnames"]]
 wrong = []
 for hostname in hostnames:
     result = subprocess.run(
@@ -87,10 +88,10 @@ plex = subprocess.run(
         "--noproxy",
         "*",
         "--resolve",
-        f"plex.cloudlab.example.invalid:443:{dns['nlbIpv4']}",
+        f"plex.{domain}:443:{dns['nlbIpv4']}",
         "--max-time",
         "15",
-        "https://plex.cloudlab.example.invalid/identity",
+        f"https://plex.{domain}/identity",
     ],
     capture_output=True,
     timeout=20,

@@ -74,7 +74,7 @@ spec:
           image: {{ .Values.beszelImage | quote }}
           imagePullPolicy: IfNotPresent
           env:
-            - {name: APP_URL, value: "https://beszel.tailnet.example.invalid"}
+            - {name: APP_URL, value: {{ .Values.beszelUrl | quote }}}
             - {name: DISABLE_SSH, value: "true"}
             - {name: CONTAINER_DETAILS, value: "false"}
             - name: USER_EMAIL

@@ -7,10 +7,10 @@ import { z } from 'zod'
 import { activationPatch, type Component, readRootApplication } from '../infra/shared/gitops.js'
 import { assertKubeconfigBinding } from '../infra/shared/kubernetes.js'
 import { privateFile, verifyRuntime } from '../infra/shared/runtime.js'
-import { loadSettings } from '../infra/shared/settings.js'
+import { deploymentDomain, deploymentLabelPrefix, loadSettings } from '../infra/shared/settings.js'
 
 const root = resolve(__dirname, '..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 const options = process.argv.slice(2)
 if (options.includes('--help')) {
   console.log(`Push changes to main for automatic deployment. This command is for private settings only.
@@ -126,6 +126,20 @@ if (bootstrap || withIngress || options.includes('--storage') || replacement) {
 for (const [option, [component, file]] of Object.entries(files)) {
   if (options.includes(option)) changes[component] = readValues(file)
 }
+if (settings.deployment && changes.observability) {
+  Object.assign(changes.observability, {
+    domain: settings.deployment.domain,
+    beszelUrl: `https://beszel.${settings.deployment.tailnetDomain}`,
+    vcnCidr: settings.deployment.network.vcn,
+  })
+}
+if (settings.deployment && changes.apps) {
+  const bitwarden = z.record(z.string(), z.unknown()).parse(changes.apps.bitwarden ?? {})
+  changes.apps.bitwarden = {
+    ...bitwarden,
+    domain: `bitwarden.${settings.deployment.tailnetDomain}`,
+  }
+}
 if (options.includes('--robusta')) changes.robusta = { encryptedData: {} }
 if (withIngress) {
   const stack = spawnSync('pulumi', ['stack', 'output', '--json', '--stack', 'dev'], {
@@ -149,7 +163,9 @@ if (withIngress) {
   changes.publicIngress = {
     ...existing,
     enabled: true,
-    domain: 'cloudlab.example.invalid',
+    domain: deploymentDomain(settings),
+    vcnCidr: settings.deployment?.network.vcn,
+    proxyCidrs: settings.deployment?.proxyCidrs,
     acmeEmail: settings.oci.alertRecipient,
     image: images.image,
     publicHosts: ['plex'],
@@ -174,6 +190,9 @@ const runnerRouter = z
     buildpulseConnectedAt: z.iso.datetime(),
     ubicloudMonthlyCredits: z.number().int().positive(),
     ubicloudConnectedAt: z.iso.datetime(),
+    name: z.string().min(1),
+    repository: z.string().min(1),
+    runnerLabel: z.string().min(1),
     apply: z.boolean(),
     freeOnlyConfirmed: z.boolean(),
     encryptedData: z.object({
@@ -187,6 +206,11 @@ const runnerRouter = z
 if (withGithubRunners) {
   const sealed = z
     .object({
+      githubAppSecretName: z.string().min(1),
+      repositories: z.record(
+        z.string(),
+        z.object({ url: z.url(), maxRunners: z.number().int().min(1).max(4) }),
+      ),
       encryptedData: z.object({
         github_app_id: z.string().min(1),
         github_app_installation_id: z.string().min(1),
@@ -194,6 +218,15 @@ if (withGithubRunners) {
       }),
     })
     .parse(readValues('github-runners'))
+  for (const { url } of Object.values(sealed.repositories)) {
+    const repository = /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+      url,
+    )?.[1]
+    if (!repository) throw new Error('Review the private ARC repository URL.')
+    z.object({ private: z.literal(true), full_name: z.literal(repository) }).parse(
+      JSON.parse(run('gh', ['api', `repos/${repository}`])),
+    )
+  }
   const slices = z
     .object({
       items: z
@@ -220,7 +253,7 @@ if (withGithubRunners) {
     ...new Set(slices.items.flatMap((slice) => slice.endpoints.flatMap((e) => e.addresses))),
   ].sort()
   if (!apiServerIps.length) throw new Error('No Kubernetes API endpoint addresses were found.')
-  changes.githubRunners = { apiServerIps, encryptedData: sealed.encryptedData }
+  changes.githubRunners = { apiServerIps, ...sealed }
   if (withRunnerRouter)
     changes.githubRunners.router = runnerRouter.parse(readValues('runner-router'))
 }
@@ -350,7 +383,7 @@ if (patch) {
     metadata: {
       name: 'cloudlab-root',
       namespace: 'argocd',
-      labels: { 'cloudlab.example.invalid/owner': 'bootstrap' },
+      labels: { [`${deploymentLabelPrefix(settings)}/owner`]: 'bootstrap' },
     },
     spec: {
       revisionHistoryLimit: 1,

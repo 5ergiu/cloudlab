@@ -84,13 +84,18 @@ class PrepareValuesTest(unittest.TestCase):
     def test_runner_and_router_credentials_are_sealed_separately(self):
         app = self.root / "github-runners"
         app.mkdir()
-        (app / "app.json").write_text('{"app_id":1,"installation_id":2}')
+        (app / "app.json").write_text(json.dumps({
+            "app_id": 1, "installation_id": 2, "secret_name": "arc-example-app-github-app",
+            "repositories": {"example-app": {"url": "https://github.com/example-owner/example-app", "maxRunners": 4}},
+        }))
         (app / "app.pem").write_text("-----BEGIN PRIVATE KEY-----\nYWJj\n-----END PRIVATE KEY-----\n")
         self.prepare("github-runners")
         self.assertIn(("arc-runners", "arc-example-app-github-app"), self.secrets)
         router = self.root / "runner-router"
         router.mkdir()
-        settings = {"apply": False, "freeOnlyConfirmed": False, "githubMonthlyUsd": "1"}
+        settings = {"apply": False, "freeOnlyConfirmed": False, "githubMonthlyUsd": "1",
+                    "name": "example-app-runner-router", "repository": "example-owner/example-app",
+                    "runnerLabel": "example-app-oke"}
         for provider in ("sengi", "buildpulse", "ubicloud"):
             settings[provider + "MonthlyCredits"] = 1
             settings[provider + "ConnectedAt"] = "2026-01-01T00:00:00Z"

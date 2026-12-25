@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { kubernetesVersion } from '../../infra/shared/safety.js'
 
 const root = resolve(__dirname, '../..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 const platformChart = z.object({

@@ -4,9 +4,9 @@ Cloudlab is a self-hosted media and services lab built on Oracle Kubernetes
 Engine (OKE), Pulumi TypeScript, and Argo CD. It fits on a single ARM worker and
 uses retained storage so that rebuilding a workload does not delete its data.
 
-This public snapshot includes the infrastructure programs, Kubernetes charts,
-operational CLI, and tests. The example uses placeholder deployment values and
-is intended for reading, local validation, and adaptation.
+This repository is the GitOps source for Cloudlab. The infrastructure programs,
+Kubernetes charts, CLI, and tests are public. Deployment bindings, credentials,
+and state stay in local operator configuration and Kubernetes.
 
 | Area | How it works |
 | --- | --- |

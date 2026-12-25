@@ -9,8 +9,9 @@ before changing the infrastructure, charts, or operator tooling. Consult the
   endpoints, state exports, deployment evidence, and backups outside Git and CI
   output. Use reserved example domains and documentation addresses in fixtures.
 - Use the pinned tools and run `bun run validate` before proposing a change.
-  Keep public CI on GitHub-hosted runners with read-only permissions and without
-  deployment credentials.
+  Keep public validation on GitHub-hosted runners with read-only permissions.
+  Restrict dependency automation to this repository and keep deployment
+  credentials outside GitHub Actions.
 - Preserve the protections on persistent volumes and storage accounts. Treat
   replacement, deletion, and expansion as separate operations that require an
   operator-reviewed plan.

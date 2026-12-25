@@ -1,6 +1,8 @@
 enabled: false
 domain: ""
 image: ""
+vcnCidr: 10.42.0.0/16
+proxyCidrs: [10.42.0.10/32, 10.42.1.20/32]
 nlb:
   subnetId: ""
   nsgId: ""

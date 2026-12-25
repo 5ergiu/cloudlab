@@ -69,11 +69,7 @@ githubRunners:
       watchSingleNamespace: arc-runners
       excludeLabelPropagationPrefixes:
         - argocd.argoproj.io/
-  repositories:
-    example-app: 4
-    cloudlab: 1
   scaleSet:
-    githubConfigSecret: arc-example-app-github-app
     minRunners: 0
     controllerServiceAccount:
       namespace: arc-systems

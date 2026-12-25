@@ -4,13 +4,14 @@ import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import { argoVersion } from '../infra/shared/argo.js'
+import { bindArgoBootstrap } from '../infra/shared/argo-bootstrap-values.js'
 import { createEvidenceRecorder } from '../infra/shared/evidence.js'
 import { probeImage, verifiedKubectl } from '../infra/shared/kubernetes.js'
 import { privateFile } from '../infra/shared/runtime.js'
-import { loadSettings } from '../infra/shared/settings.js'
+import { deploymentLabelPrefix, loadSettings } from '../infra/shared/settings.js'
 
 const root = resolve(__dirname, '..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 const settings = loadSettings(privateFile(process.argv[2] ?? resolve(dir, 'settings.json'), root))
 const identity = z
   .object({
@@ -34,7 +35,7 @@ const namespace = z
 if (
   namespace.metadata.labels['pod-security.kubernetes.io/enforce'] !== 'restricted' ||
   namespace.metadata.labels['pod-security.kubernetes.io/enforce-version'] !== 'v1.36' ||
-  namespace.metadata.labels['cloudlab.example.invalid/owner'] !== 'bootstrap'
+  namespace.metadata.labels[`${deploymentLabelPrefix(settings)}/owner`] !== 'bootstrap'
 ) {
   throw new Error(
     'The live Argo namespace lost its restricted bootstrap ownership/security labels.',
@@ -58,7 +59,14 @@ const guards = z
       spec: z.record(z.string(), z.unknown()).optional(),
     }),
   )
-  .parse(Bun.YAML.parse(readFileSync(resolve(root, 'kubernetes/argocd/bootstrap.yaml'), 'utf8')))
+  .parse(
+    Bun.YAML.parse(
+      bindArgoBootstrap(
+        readFileSync(resolve(root, 'kubernetes/argocd/bootstrap.yaml'), 'utf8'),
+        settings,
+      ),
+    ),
+  )
 const desiredPolicy = guards.find((object) => object.kind === 'NetworkPolicy')?.spec
 const policy = JSON.parse(
   kubectl('policy', ['get', 'networkpolicy', 'argocd-boundary', '-n', 'argocd', '-o', 'json']),

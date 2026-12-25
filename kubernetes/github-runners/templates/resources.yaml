@@ -172,14 +172,14 @@ spec:
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:
-  name: arc-example-app-github-app
+  name: {{ required "Operator supplies the ARC GitHub App Secret name" .Values.githubAppSecretName | quote }}
   namespace: arc-runners
 spec:
   encryptedData:
     {{- toYaml (required "Operator supplies sealed GitHub App credentials" .Values.encryptedData) | nindent 4 }}
   template:
     metadata:
-      name: arc-example-app-github-app
+      name: {{ required "Operator supplies the ARC GitHub App Secret name" .Values.githubAppSecretName | quote }}
       namespace: arc-runners
     type: Opaque
 {{- end }}

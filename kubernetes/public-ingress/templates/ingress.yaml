@@ -202,7 +202,7 @@ spec:
     - action: Allow
       protocol: TCP
       destination: {ports: [8082]}
-      source: {nets: ["10.42.0.0/16"]}
+      source: {nets: [{{ .Values.vcnCidr | quote }}]}
     - action: Deny
   egress:
     - action: Allow
@@ -305,7 +305,7 @@ spec:
     - action: Allow
       protocol: TCP
       source:
-        nets: [10.42.0.10/32, 10.42.1.20/32]
+        nets: {{ .Values.proxyCidrs | toJson }}
       destination: {ports: [9090]}
     - action: Allow
       protocol: TCP

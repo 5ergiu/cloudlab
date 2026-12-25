@@ -1,4 +1,4 @@
-"""List authoritative cloudlab.example.invalid DNS records using the existing private Pulumi token."""
+"""List authoritative DNS records using the existing private Pulumi token."""
 import json
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import urllib.request
 
 os.umask(0o077)
 ROOT = Path(__file__).resolve().parent.parent
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 
 if len(sys.argv) != 1:
     raise SystemExit("Use dns:cloudflare-list")
@@ -19,6 +19,7 @@ if not zone_file.is_file():
 
 zone = json.loads(zone_file.read_text())
 zone_id = zone.get("zoneId")
+domain = json.loads((PRIVATE / "settings.json").read_text())["deployment"]["domain"]
 if not isinstance(zone_id, str) or len(zone_id) != 32:
     raise SystemExit("The reviewed Cloudflare zone ID is invalid")
 
@@ -72,4 +73,4 @@ records = sorted(
     ),
     key=lambda record: (record["name"], record["type"], record["content"]),
 )
-print(json.dumps({"zone": "cloudlab.example.invalid", "records": records}, indent=2))
+print(json.dumps({"zone": domain, "records": records}, indent=2))

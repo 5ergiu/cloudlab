@@ -8,7 +8,7 @@ import { privateFile, verifyRuntime } from '../../infra/shared/runtime.js'
 import { loadSettings } from '../../infra/shared/settings.js'
 
 const root = resolve(__dirname, '../..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 const settings = loadSettings(privateFile(process.argv[2] ?? '', root))
 verifyRuntime(settings, 'cloudlab', root)
 if (!settings.storage.enabled || settings.storage.stage !== 'maintain') {

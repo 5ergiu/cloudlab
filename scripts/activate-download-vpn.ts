@@ -19,7 +19,7 @@ import { privateFile, verifyRuntime } from '../infra/shared/runtime.js'
 import { loadSettings } from '../infra/shared/settings.js'
 
 const root = resolve(__dirname, '..')
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 const mode = process.argv[3] ?? '--dry-run'
 if (process.argv.length > 4 || !['--dry-run', '--deploy', '--verify'].includes(mode))
   throw new Error('Use vpn:activate <private-settings> [--dry-run|--deploy|--verify].')

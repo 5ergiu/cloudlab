@@ -1,10 +1,23 @@
 """Example macOS encrypted state-backup volume binding."""
+import json
+from pathlib import Path
 import plistlib
 import subprocess
+import uuid
 
-MOUNT = "/Volumes/ExampleBackup"
-VOLUME_UUID = "11111111-2222-4333-8444-555555555555"
-REPOSITORY = MOUNT + "/.cloudlab-state-backup"
+SETTINGS = Path.home() / ".config/cloudlab/settings.json"
+
+
+def _binding():
+    try:
+        volume = json.loads(SETTINGS.read_text())["deployment"]["backupVolume"]
+        mount = Path(volume["mount"])
+        volume_uuid = str(uuid.UUID(volume["uuid"])).upper()
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RuntimeError("Configure the private external backup volume first") from None
+    if mount.parent != Path("/Volumes"):
+        raise RuntimeError("The backup mount must be an external macOS volume")
+    return str(mount), volume_uuid
 
 
 def _inspect(path):
@@ -15,10 +28,10 @@ def _inspect(path):
         return None
 
 
-def require_repository(inspect=_inspect):
-    """Return the repository path only when the expected ExampleBackup volume is mounted."""
-    info = inspect(MOUNT) or {}
-    if info.get("MountPoint") != MOUNT or info.get("VolumeUUID") != VOLUME_UUID:
-        raise RuntimeError(
-            f"ExampleBackup ({VOLUME_UUID}) is not mounted at {MOUNT}; no state backup was made.")
-    return REPOSITORY
+def require_repository(inspect=_inspect, binding=_binding):
+    """Return the repository only when the configured external volume is mounted."""
+    mount, volume_uuid = binding()
+    info = inspect(mount) or {}
+    if info.get("MountPoint") != mount or info.get("VolumeUUID") != volume_uuid:
+        raise RuntimeError("The expected external volume is unavailable; no state backup was made")
+    return str(Path(mount) / ".cloudlab-state-backup")

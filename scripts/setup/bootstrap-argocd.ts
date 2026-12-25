@@ -12,14 +12,15 @@ import {
   redisImage,
   verifyArgoBootstrap,
 } from '../../infra/shared/argo.js'
+import { bindArgoBootstrap } from '../../infra/shared/argo-bootstrap-values.js'
 import { createEvidenceRecorder } from '../../infra/shared/evidence.js'
 import { verifiedKubectl } from '../../infra/shared/kubernetes.js'
 import { privateFile, verifyRuntime } from '../../infra/shared/runtime.js'
 import { kubernetesVersion } from '../../infra/shared/safety.js'
-import { loadSettings } from '../../infra/shared/settings.js'
+import { deploymentLabelPrefix, loadSettings } from '../../infra/shared/settings.js'
 
 const root = resolve(__dirname, '../..')
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 const mode = process.argv[3] ?? '--dry-run'
 if (!['--dry-run', '--install', '--verify'].includes(mode) || process.argv.length > 4) {
   throw new Error(
@@ -198,16 +199,18 @@ if (mode === '--install') {
     })
     .parse(JSON.parse(kubectl('namespaces', ['get', 'namespace', '-o', 'json'])))
   const namespace = namespaces.items.find((item) => item.metadata.name === 'argocd')
-  if (namespace && namespace.metadata.labels?.['cloudlab.example.invalid/owner'] !== 'bootstrap') {
+  if (
+    namespace &&
+    namespace.metadata.labels?.[`${deploymentLabelPrefix(settings)}/owner`] !== 'bootstrap'
+  ) {
     throw new Error('Do not take ownership of an existing unrelated Argo namespace.')
   }
-  kubectl('namespace-guards', [
-    'apply',
-    '--server-side',
-    '--field-manager=cloudlab-bootstrap',
-    '-f',
-    resolve(root, 'kubernetes/argocd/bootstrap.yaml'),
-  ])
+  const bootstrap = readFileSync(resolve(root, 'kubernetes/argocd/bootstrap.yaml'), 'utf8')
+  kubectl(
+    'namespace-guards',
+    ['apply', '--server-side', '--field-manager=cloudlab-bootstrap', '-f', '-'],
+    bindArgoBootstrap(bootstrap, settings),
+  )
   kubectl(
     'chart-admission',
     [

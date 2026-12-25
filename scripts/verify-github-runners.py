@@ -9,9 +9,11 @@ import uuid
 
 os.umask(0o077)
 ROOT = Path(__file__).resolve().parent.parent
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 KUBECTL = ["kubectl", "--kubeconfig", str(PRIVATE / "kubeconfig"), "--request-timeout=30s"]
-SCALE_SET = "example-app-oke"
+def configured_scale_sets():
+    values = json.loads((PRIVATE / "github-runners-values.json").read_text())
+    return [(f"{name}-oke", config["maxRunners"]) for name, config in values["repositories"].items()]
 
 # Each line prints "<name> <0|1>", 1 meaning the TCP connection succeeded.
 PROBE = r"""
@@ -53,7 +55,7 @@ def check_static(failures):
     if controller["status"].get("readyReplicas") != 1:
         failures.append("arc-controller is not ready")
     pods = get("pods", "-n", "arc-systems")["items"]
-    for name, maximum in ((SCALE_SET, 4), ("cloudlab-oke", 1)):
+    for name, maximum in configured_scale_sets():
         listeners = [pod for pod in pods if pod["metadata"]["name"].startswith(f"{name}-")
                      and any(c["type"] == "Ready" and c["status"] == "True"
                              for c in pod["status"].get("conditions", []))]
@@ -86,7 +88,7 @@ def probe_targets():
 
 
 def run_probe():
-    scale_set = get("autoscalingrunnerset", SCALE_SET, "-n", "arc-runners")
+    scale_set = get("autoscalingrunnerset", configured_scale_sets()[0][0], "-n", "arc-runners")
     image = scale_set["spec"]["template"]["spec"]["containers"][0]["image"]
     name = f"arc-boundary-probe-{uuid.uuid4().hex[:8]}"
     manifest = {

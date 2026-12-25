@@ -40,7 +40,7 @@ class RunnerRouterTests(unittest.TestCase):
         ]}
         self.assertEqual(router.hosted_usage(billing, MONTH), Decimal("4.50"))
         billing.request.assert_called_once_with(
-            "/users/REPLACE_OWNER/settings/billing/usage", year=2026, month=12,
+            "/users/example-owner/settings/billing/usage", year=2026, month=12,
         )
 
     def test_counts_paid_time_from_all_sengi_attempts_including_month_boundary(self):
@@ -191,7 +191,7 @@ class RunnerRouterTests(unittest.TestCase):
                     if path == f"{router.REPO}/pulls/708":
                         head = "new" if cancelled and scenario == "head-changed-during-cancel" else "head"
                         return {"state": "open", "head": {
-                            "sha": head, "ref": "feature", "repo": {"full_name": "REPLACE_OWNER/example-app"},
+                            "sha": head, "ref": "feature", "repo": {"full_name": "example-owner/example-app"},
                         }}
                     if path in {latest_path, run_path}:
                         if path == latest_path:

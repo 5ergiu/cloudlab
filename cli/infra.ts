@@ -94,7 +94,7 @@ export function doctor(args: string[]) {
     console.error('Usage: cloudlab infra doctor [settings]')
     return 2
   }
-  const settingsFile = args[0] ?? resolve(homedir(), '.config/cloudlab-example/settings.json')
+  const settingsFile = args[0] ?? resolve(homedir(), '.config/cloudlab/settings.json')
   try {
     const settings = loadSettings(settingsFile)
     verifyRuntime(settings, 'cloudlab', repoRoot)

@@ -1,10 +1,20 @@
 import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { BlockList } from 'node:net'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { network as exampleNetwork } from '../../infra/contract.json'
 
-export function verifyNetworkBoundary(kubeconfig: string, env: NodeJS.ProcessEnv) {
+export function verifyNetworkBoundary(
+  kubeconfig: string,
+  env: NodeJS.ProcessEnv,
+  podSubnet = exampleNetwork.podSubnet,
+) {
+  const [address, prefix] = podSubnet.split('/')
+  if (!address || !prefix) throw new Error('Expected the pod subnet in CIDR form.')
+  const network = new BlockList()
+  network.addSubnet(address, Number(prefix))
   const response = spawnSync(
     'curl',
     [
@@ -31,7 +41,7 @@ export function verifyNetworkBoundary(kubeconfig: string, env: NodeJS.ProcessEnv
   const image = `docker.io/library/busybox@${digest}`
   const suffix = Date.now().toString(36)
   const created: Array<{ name: string; namespace: string }> = []
-  const privateDir = resolve(homedir(), '.config/cloudlab-example')
+  const privateDir = resolve(homedir(), '.config/cloudlab')
   function kubectl(name: string, args: string[], input?: string, timeout = 90000) {
     const result = spawnSync('kubectl', ['--kubeconfig', kubeconfig, ...args], {
       env,
@@ -122,7 +132,7 @@ export function verifyNetworkBoundary(kubeconfig: string, env: NodeJS.ProcessEnv
       kubectl('server-get', ['get', 'pod', server, '-n', 'media', '-o', 'json']),
     )
     const ip = z.ipv4().parse(info.status.podIP)
-    if (!ip.startsWith('10.42.2.')) throw new Error('Unexpected canary subnet.')
+    if (!network.check(ip)) throw new Error('Unexpected canary subnet.')
     client(
       'same-namespace',
       'media',

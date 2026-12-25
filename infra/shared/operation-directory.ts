@@ -12,7 +12,7 @@ export function operationDirectory(prefix: string, repoRoot: string) {
     metadata.isSymbolicLink() ||
     !metadata.isDirectory() ||
     (metadata.mode & 0o077) !== 0 ||
-    metadata.dev !== statSync(resolve(homedir(), '.config/cloudlab-example')).dev ||
+    metadata.dev !== statSync(resolve(homedir(), '.config/cloudlab')).dev ||
     isWithin(realpathSync(base), realpathSync(repoRoot))
   )
     throw new Error('Operations require protected non-SMB local storage outside Git.')

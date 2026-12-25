@@ -1,26 +1,27 @@
 {{- if and .Values.enabled .Values.router }}
 {{- $router := .Values.router }}
+{{- $name := required "Operator supplies the runner router resource name" $router.name }}
 {{- if and $router.apply (not $router.freeOnlyConfirmed) }}
 {{- fail "Confirm free-only provider settings before enabling live runner writes" }}
 {{- end }}
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:
-  name: example-app-runner-router
+  name: {{ $name | quote }}
   namespace: arc-systems
 spec:
   encryptedData:
     {{- toYaml (required "Operator supplies sealed runner router credentials" $router.encryptedData) | nindent 4 }}
   template:
     metadata:
-      name: example-app-runner-router
+      name: {{ $name | quote }}
       namespace: arc-systems
     type: Opaque
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: example-app-runner-router
+  name: {{ $name | quote }}
   namespace: arc-systems
 data:
   route.py: |
@@ -29,7 +30,7 @@ data:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: example-app-runner-router
+  name: {{ $name | quote }}
   namespace: arc-systems
 spec:
   schedule: "*/10 * * * *"
@@ -70,6 +71,8 @@ spec:
                 requests: {cpu: 10m, memory: 32Mi}
                 limits: {cpu: 100m, memory: 64Mi}
               env:
+                - {name: ROUTER_REPOSITORY, value: {{ required "Operator supplies the private router repository" $router.repository | quote }}}
+                - {name: ROUTER_ARC_LABEL, value: {{ required "Operator supplies the private ARC label" $router.runnerLabel | quote }}}
                 - {name: GITHUB_MONTHLY_USD, value: {{ required "Reviewed GitHub compute allowance" $router.githubMonthlyUsd | quote }}}
                 - {name: SENGI_ENABLED, value: {{ .Values.sengiEnabled | quote }}}
                 - {name: SENGI_MONTHLY_CREDITS, value: {{ required "Reviewed Sengi credits" $router.sengiMonthlyCredits | quote }}}
@@ -82,12 +85,12 @@ spec:
                 {{- range list "GITHUB_REPO_TOKEN" "GITHUB_BILLING_TOKEN" }}
                 - name: {{ . }}
                   valueFrom:
-                    secretKeyRef: {name: example-app-runner-router, key: {{ . }}}
+                    secretKeyRef: {name: {{ $name | quote }}, key: {{ . }}}
                 {{- end }}
               volumeMounts:
                 - {name: router, mountPath: /router, readOnly: true}
           volumes:
             - name: router
               configMap:
-                name: example-app-runner-router
+                name: {{ $name | quote }}
 {{- end }}

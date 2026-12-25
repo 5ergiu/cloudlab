@@ -11,9 +11,6 @@
 {{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.DISCORD_WEBHOOK_URL) }}
 {{- fail "n8n requires a sealed Discord webhook" }}
 {{- end }}
-{{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.GITHUB_READ_TOKEN) }}
-{{- fail "n8n requires a read-only sealed GitHub token" }}
-{{- end }}
 {{- if and .Values.n8n.enabled (empty .Values.encryptedData.n8n.BACKUP_WEBHOOK_TOKEN) }}
 {{- fail "n8n requires a sealed backup webhook token" }}
 {{- end }}

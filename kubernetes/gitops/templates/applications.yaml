@@ -1,4 +1,4 @@
-{{- $repo := required "Operator supplies the private repository URL" .Values.repoURL -}}
+{{- $repo := required "Operator supplies the Git source URL" .Values.repoURL -}}
 {{- $revision := "main" -}}
 {{- $images := .Files.Get "media-images.json" | mustFromJson -}}
 apiVersion: argoproj.io/v1alpha1
@@ -162,6 +162,9 @@ spec:
     helm:
       valuesObject:
         enabled: true
+        domain: {{ .Values.observability.values.domain | default "cloudlab.example.invalid" | quote }}
+        beszelUrl: {{ .Values.observability.values.beszelUrl | default "https://beszel.tailnet.example.invalid" | quote }}
+        vcnCidr: {{ .Values.observability.values.vcnCidr | default "10.42.0.0/16" | quote }}
         beszelAgent:
           enabled: {{ dig "beszelAgent" "enabled" false .Values.observability.values }}
         encryptedData:
@@ -298,6 +301,7 @@ spec:
 {{- end }}
 {{- if .Values.githubRunners.enabled }}
 {{- $runners := .Values.githubRunners }}
+{{- $appSecret := required "Operator supplies the ARC GitHub App Secret name" $runners.values.githubAppSecretName -}}
 {{- $arcCharts := "ghcr.io/actions/actions-runner-controller-charts" }}
 ---
 # Public, credential-free OCI Helm repository registration for the ARC charts.
@@ -332,6 +336,7 @@ spec:
     helm:
       valuesObject:
         enabled: true
+        githubAppSecretName: {{ $appSecret | quote }}
         apiServerIps:
           {{- toYaml (required "Private configuration supplies the Kubernetes API endpoint IPs" $runners.values.apiServerIps) | nindent 10 }}
         encryptedData:
@@ -382,15 +387,14 @@ spec:
     syncOptions:
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
-{{- range $name, $max := $runners.repositories }}
-{{- $scale := deepCopy $runners.scaleSet }}
-{{- if eq $name "cloudlab" }}
-{{- $spec := $scale.template.spec }}
-{{- $_ := set $spec "volumes" (list (dict "name" "tools" "emptyDir" (dict "sizeLimit" "128Mi"))) }}
-{{- $_ := set (first $spec.containers) "volumeMounts" (list (dict "name" "tools" "mountPath" "/tools" "readOnly" true)) }}
-{{- $_ := set $spec "initContainers" (list
-  (dict "name" "verify-arm64" "image" $images.pythonGlibc.image "command" (list "python" "-c" "import platform; assert platform.machine() == 'aarch64'"))
-  (dict "name" "restic" "image" $images.restic.image "command" (list "sh" "-ec" "cp /usr/bin/restic /tools/restic && /tools/restic version") "volumeMounts" (list (dict "name" "tools" "mountPath" "/tools")))) }}
+{{- range $name, $repoConfig := required "Operator supplies the private ARC repositories" $runners.values.repositories }}
+{{- if not (regexMatch "^https://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" $repoConfig.url) }}
+{{- fail "The runner repository must be a GitHub repository HTTPS URL" }}
+{{- end }}
+{{- $gitSource := lower (trimSuffix ".git" (trimPrefix "ssh://git@github.com/" (trimPrefix "https://github.com/" $repo))) }}
+{{- $runnerRepo := lower (trimSuffix ".git" (trimPrefix "https://github.com/" $repoConfig.url)) }}
+{{- if eq $gitSource $runnerRepo }}
+{{- fail "The GitOps source must not use a self-hosted runner" }}
 {{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -410,10 +414,11 @@ spec:
     helm:
       releaseName: {{ $name }}-oke
       valuesObject:
-        githubConfigUrl: https://github.com/REPLACE_OWNER/{{ $name }}
+        githubConfigUrl: {{ $repoConfig.url | quote }}
+        githubConfigSecret: {{ $appSecret | quote }}
         runnerScaleSetName: {{ $name }}-oke
-        maxRunners: {{ $max }}
-        {{- toYaml $scale | nindent 8 }}
+        maxRunners: {{ $repoConfig.maxRunners }}
+        {{- toYaml $runners.scaleSet | nindent 8 }}
   destination:
     server: https://kubernetes.default.svc
     namespace: arc-runners

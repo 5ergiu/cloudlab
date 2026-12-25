@@ -41,9 +41,30 @@ const storage = z.discriminatedUnion('enabled', [
     }),
 ])
 
+const deployment = z
+  .object({
+    domain: z.hostname(),
+    tailnetDomain: z.hostname(),
+    network: z
+      .object({
+        vcn: z.cidrv4(),
+        publicSubnet: z.cidrv4(),
+        workerSubnet: z.cidrv4(),
+        podSubnet: z.cidrv4(),
+      })
+      .strict(),
+    proxyCidrs: z.tuple([z.cidrv4(), z.cidrv4()]),
+    backupVolume: z
+      .object({ mount: z.string().startsWith('/Volumes/'), uuid: z.uuid() })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
 export const settingsSchema = z
   .object({
     schemaVersion: z.literal(1),
+    deployment: deployment.optional(),
     evidence: z
       .object({
         reviewedAt: z.iso.datetime().nullable(),
@@ -131,6 +152,10 @@ export const settingsSchema = z
   .strict()
 
 export type Settings = z.infer<typeof settingsSchema>
+export const deploymentDomain = (settings: Settings) =>
+  settings.deployment?.domain ?? 'cloudlab.example.invalid'
+export const deploymentLabelPrefix = (settings: Settings) =>
+  settings.deployment ? `cloudlab.${settings.deployment.domain}` : deploymentDomain(settings)
 export type EnabledStorage = Extract<Settings['storage'], { enabled: true }>
 
 export function loadSettings(path: string): Settings {

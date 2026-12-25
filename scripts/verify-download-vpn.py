@@ -13,7 +13,7 @@ from runtime.vpn_check import evaluate, qbittorrent_proxy_failures
 
 if len(sys.argv) != 1:
     sys.exit("Use vpn:verify (read-only; no arguments)")
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 KUBECTL = ["kubectl", "--kubeconfig", str(PRIVATE / "kubeconfig"), "--request-timeout=30s", "-n", "media"]
 PYTHON = "python3"
 POLICIES = ("cloudlab-qbittorrent-vpn-only", "cloudlab-weaver-vpn-only", "cloudlab-vpn", "media-isolation")

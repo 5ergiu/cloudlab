@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from runtime.state_backup import require_repository
 
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 CONFIG = ["--stack", "dev", "--config-file", str(PRIVATE / "Pulumi.cloudlab.dev.yaml")]
 SNAPSHOT_ID = re.compile(r"[a-f0-9]{64}")
 

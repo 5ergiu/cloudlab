@@ -12,7 +12,7 @@ from kubernetes.backup.backup_check import restore_and_verify
 
 if len(sys.argv) != 1:
     sys.exit("Use apps:verify-backup (no arguments)")
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 STAGING = Path.home() / ".local/share/cloudlab-app-backups"
 
 

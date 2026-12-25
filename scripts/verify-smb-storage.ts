@@ -9,7 +9,7 @@ import { privateFile } from '../infra/shared/runtime.js'
 import { loadSettings } from '../infra/shared/settings.js'
 
 const root = resolve(__dirname, '..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 const args = process.argv.slice(2)
 const large = args.at(-1) === '--large'
 if (large) args.pop()

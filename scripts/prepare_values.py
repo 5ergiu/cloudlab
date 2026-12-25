@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIVATE = Path.home() / ".config/cloudlab-example"
+PRIVATE = Path.home() / ".config/cloudlab"
 sys.path.insert(0, str(ROOT / "kubernetes/backup"))
 from ping_healthchecks import PING_HOST, PING_ID_PATTERN
 
@@ -140,7 +140,14 @@ def runners(_args):
     key = private_text(directory / "app.pem").strip() + "\n"
     if not PEM.fullmatch(key):
         raise RuntimeError("app.pem must contain exactly one GitHub App private key")
-    return {"encryptedData": seal("arc-example-app-github-app", "arc-runners", {
+    name = app.get("secret_name")
+    repositories = app.get("repositories")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise RuntimeError("app.json needs the existing ARC secret_name")
+    if not isinstance(repositories, dict) or not repositories:
+        raise RuntimeError("app.json needs the approved private ARC repositories")
+    return {"githubAppSecretName": name, "repositories": repositories,
+            "encryptedData": seal(name, "arc-runners", {
         "github_app_id": ids["app_id"], "github_app_installation_id": ids["installation_id"],
         "github_app_private_key": key,
     })}
@@ -152,6 +159,9 @@ def router(_args):
     keys = {
         "apply",
         "freeOnlyConfirmed",
+        "name",
+        "repository",
+        "runnerLabel",
         "githubMonthlyUsd",
         "sengiMonthlyCredits",
         "sengiConnectedAt",
@@ -174,7 +184,9 @@ def router(_args):
         r"ghp_[A-Za-z0-9]+", credentials["GITHUB_BILLING_TOKEN"],
     ):
         raise RuntimeError("Router needs a fine-grained repository token and a separate classic billing token")
-    return {**settings, "encryptedData": seal("example-app-runner-router", "arc-systems", credentials)}
+    if not isinstance(settings["name"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", settings["name"]):
+        raise RuntimeError("Router settings require the existing resource name")
+    return {**settings, "encryptedData": seal(settings["name"], "arc-systems", credentials)}
 
 
 def save(target, values):

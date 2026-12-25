@@ -19,16 +19,7 @@
     },
     {
       "parameters": {
-        "url": "https://api.github.com/repos/REPLACE_OWNER/cloudlab/actions/runs?per_page=20",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "={{ 'Bearer ' + $env.GITHUB_READ_TOKEN }}"
-            }
-          ]
-        },
+        "url": "https://api.github.com/repos/5ergiu/cloudlab/actions/runs?per_page=20",
         "options": {
           "timeout": 15000
         }
@@ -43,16 +34,7 @@
     },
     {
       "parameters": {
-        "url": "https://api.github.com/repos/REPLACE_OWNER/cloudlab/pulls?state=open&per_page=100",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "={{ 'Bearer ' + $env.GITHUB_READ_TOKEN }}"
-            }
-          ]
-        },
+        "url": "https://api.github.com/repos/5ergiu/cloudlab/pulls?state=open&per_page=100",
         "options": {
           "timeout": 15000
         }

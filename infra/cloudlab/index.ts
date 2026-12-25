@@ -3,7 +3,7 @@ import * as cloudflare from '@pulumi/cloudflare'
 import * as oci from '@pulumi/oci'
 import * as pulumi from '@pulumi/pulumi'
 import { ociProviderArgs, privateFile, verifyRuntime } from '../shared/runtime.js'
-import { loadSettings, ocid } from '../shared/settings.js'
+import { deploymentDomain, loadSettings, ocid } from '../shared/settings.js'
 import { createOciFoundation, createStorage } from './resources.js'
 
 const config = new pulumi.Config('cloudlab')
@@ -46,7 +46,7 @@ if (settings.dns.enabled) {
       hostname,
       {
         zoneId: settings.dns.zoneId,
-        name: `${hostname}.cloudlab.example.invalid`,
+        name: `${hostname}.${deploymentDomain(settings)}`,
         type: 'A',
         content: settings.dns.nlbIpv4,
         proxied: false,

@@ -4,10 +4,10 @@ import * as pulumi from '@pulumi/pulumi'
 import * as random from '@pulumi/random'
 import { z } from 'zod'
 import ports from '../../kubernetes/public-ingress/ports.json'
-import { storage as capacity, network, oke, worker } from '../contract.json'
+import { storage as capacity, network as exampleNetwork, oke, worker } from '../contract.json'
 import { checkBoxPrice } from '../shared/hetzner-price.js'
 import { kubernetesVersion, upgradeStage, workerRelease } from '../shared/safety.js'
-import type { EnabledStorage, Settings } from '../shared/settings.js'
+import { deploymentLabelPrefix, type EnabledStorage, type Settings } from '../shared/settings.js'
 
 export function createOciFoundation(
   settings: Settings,
@@ -15,6 +15,7 @@ export function createOciFoundation(
   provider: oci.Provider,
 ) {
   const release = workerRelease(upgradeStage(process.env.CLOUDLAB_UPGRADE_STAGE))
+  const network = settings.deployment?.network ?? exampleNetwork
   const options = { provider, protect: true }
   const vcn = new oci.core.Vcn(
     'cloudlab',
@@ -259,7 +260,7 @@ export function createOciFoundation(
         imageId: release.image,
         bootVolumeSizeInGbs: String(settings.oci.workerBootGb ?? worker.defaultBootGb),
       },
-      initialNodeLabels: [{ key: 'cloudlab.example.invalid/media', value: 'true' }],
+      initialNodeLabels: [{ key: `${deploymentLabelPrefix(settings)}/media`, value: 'true' }],
       nodeConfigDetails: {
         size: settings.oci.workerCount,
         placementConfigs: [

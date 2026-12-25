@@ -19,7 +19,7 @@ import { kubernetesVersion } from '../infra/shared/safety.js'
 import { loadSettings, ocid } from '../infra/shared/settings.js'
 
 const root = resolve(__dirname, '..')
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 const args = process.argv.slice(2)
 const settingsPath = args[0]?.startsWith('--') ? undefined : args.shift()
 const mode = args.shift() ?? '--dry-run'

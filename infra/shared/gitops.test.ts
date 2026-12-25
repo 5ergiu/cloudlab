@@ -323,7 +323,14 @@ test('Every enabled application syncs automatically and Git sources follow main'
     tailscale: component,
     githubRunners: {
       enabled: true,
-      values: { apiServerIps: ['192.0.2.1'], encryptedData: { github_app_id: 'sealed' } },
+      values: {
+        apiServerIps: ['192.0.2.1'],
+        encryptedData: { github_app_id: 'sealed' },
+        githubAppSecretName: 'fixture-github-app',
+        repositories: {
+          example: { url: 'https://github.com/example-owner/example-app', maxRunners: 4 },
+        },
+      },
     },
   })
   expect(result.status).toBe(0)

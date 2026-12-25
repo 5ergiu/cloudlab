@@ -16,10 +16,14 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { verifyRestoredCloudlabSecrets } from '../infra/shared/recovery.js'
 import { isWithin } from '../infra/shared/runtime.js'
+import { loadSettings } from '../infra/shared/settings.js'
 
 const repoRoot = realpathSync(resolve(__dirname, '..'))
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 const repository = process.argv[2]
+const [organization, , stack] = loadSettings(
+  resolve(privateDir, 'settings.json'),
+).oci.guardrailsStack.split('/')
 const backend = process.env.PULUMI_BACKEND_URL
 const passwordFile = process.env.PULUMI_CONFIG_PASSPHRASE_FILE
 if (
@@ -80,9 +84,13 @@ function manifest(directory: string, result = new Map<string, string>()) {
 }
 const exportDir = mkdtempSync(resolve(privateDir, 'pulumi-cloud-export-'))
 const cloudStackExports = [
-  ['infra/bootstrap', 'example-org/cloudlab-bootstrap/dev', 'cloudlab-bootstrap-dev.json'],
-  ['infra/guardrails', 'example-org/cloudlab-guardrails/dev', 'cloudlab-guardrails-dev.json'],
-  ['infra/cloudlab', 'example-org/cloudlab/dev', 'cloudlab-dev.json'],
+  ['infra/bootstrap', `${organization}/cloudlab-bootstrap/${stack}`, 'cloudlab-bootstrap-dev.json'],
+  [
+    'infra/guardrails',
+    `${organization}/cloudlab-guardrails/${stack}`,
+    'cloudlab-guardrails-dev.json',
+  ],
+  ['infra/cloudlab', `${organization}/cloudlab/${stack}`, 'cloudlab-dev.json'],
 ] as const
 for (const [project, stack, filename] of cloudStackExports) {
   const result = spawnSync(
@@ -145,7 +153,7 @@ try {
   function pulumiJson(args: string[], selectedEnv: NodeJS.ProcessEnv) {
     const result = spawnSync(
       'pulumi',
-      [...args, '--stack', 'example-org/cloudlab/dev', '--non-interactive'],
+      [...args, '--stack', `${organization}/cloudlab/${stack}`, '--non-interactive'],
       {
         cwd: resolve(repoRoot, 'infra/cloudlab'),
         env: selectedEnv,

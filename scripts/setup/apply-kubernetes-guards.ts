@@ -12,7 +12,7 @@ import ports from '../../kubernetes/public-ingress/ports.json'
 import { verifyNetworkBoundary } from './verify-network-boundary.js'
 
 const root = resolve(__dirname, '../..')
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 const settings = loadSettings(privateFile(process.argv[2] ?? '', root))
 verifyRuntime(settings, 'cloudlab', root)
 if (!settings.evidence.workerViable) throw new Error('Verify the live worker before bootstrap.')
@@ -222,7 +222,7 @@ if (process.argv.includes('--network')) {
     '-f',
     resolve(root, 'kubernetes/media/network-policy.yaml'),
   ])
-  verifyNetworkBoundary(kubeconfig, env)
+  verifyNetworkBoundary(kubeconfig, env, settings.deployment?.network.podSubnet)
   console.log('Installed Calico policy-only networking and verified the media boundary.')
 }
 console.log('Applied and server-dry-run verified static-storage and reviewed-NLB admission guards.')

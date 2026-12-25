@@ -31,7 +31,7 @@ if (!settings.authorization.administrativeChanges || settings.oci.adminAuth !== 
   )
 }
 verifyPulumiCloudBackend(repoRoot)
-const privateDir = resolve(homedir(), '.config/cloudlab-example')
+const privateDir = resolve(homedir(), '.config/cloudlab')
 function privateDirectory(path: string) {
   const stat = statSync(path)
   if (

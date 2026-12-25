@@ -9,7 +9,7 @@ import {
   workerImageOcid,
   workerRelease,
 } from './safety.js'
-import type { Settings } from './settings.js'
+import { deploymentDomain, type Settings } from './settings.js'
 
 const ociTypes = [
   'Core/vcn:Vcn',
@@ -288,7 +288,7 @@ function verifyWorkload(
       z.object({
         proxied: z.literal(false),
         name: z.enum(
-          settings.dns.hostnames.map((host) => `${host}.cloudlab.example.invalid`) as [
+          settings.dns.hostnames.map((host) => `${host}.${deploymentDomain(settings)}`) as [
             string,
             ...string[],
           ],

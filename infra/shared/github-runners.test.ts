@@ -38,7 +38,7 @@ function render(chart: string, args: string[]) {
   )
 }
 
-test('root GitOps declares token-free, bounded ARC runners for both private repositories', () => {
+test('root GitOps declares token-free, bounded ARC runners for a configured private repository', () => {
   const objects = render('kubernetes/gitops', [
     '--set',
     'repoURL=https://example.com/cloudlab,githubRunners.enabled=true',
@@ -46,6 +46,10 @@ test('root GitOps declares token-free, bounded ARC runners for both private repo
     'githubRunners.values.apiServerIps={10.42.0.10}',
     '--set',
     'githubRunners.values.encryptedData.github_app_id=sealed',
+    '--set',
+    'githubRunners.values.githubAppSecretName=fixture-github-app',
+    '--set',
+    'githubRunners.values.repositories.example-app.url=https://github.com/example-owner/example-app,githubRunners.values.repositories.example-app.maxRunners=4',
   ])
   const app = (name: string) =>
     objects.find((item) => item.kind === 'Application' && item.metadata.name === name)?.spec as {
@@ -60,7 +64,7 @@ test('root GitOps declares token-free, bounded ARC runners for both private repo
 
   const runners = scaleSet.source.helm.valuesObject
   expect(scaleSet.destination.namespace).toBe('arc-runners')
-  expect(runners.githubConfigUrl).toBe('https://github.com/REPLACE_OWNER/example-app')
+  expect(runners.githubConfigUrl).toBe('https://github.com/example-owner/example-app')
   expect(runners.maxRunners).toBeLessThanOrEqual(4)
   expect(runners).not.toHaveProperty('containerMode')
   expect(runners.template?.spec).toMatchObject({
@@ -71,20 +75,8 @@ test('root GitOps declares token-free, bounded ARC runners for both private repo
   expect(runners.template?.spec.containers[0]?.image).toMatch(/@sha256:[a-f0-9]{64}$/)
   expect(runners.template?.spec.containers[0]?.resources.limits).toHaveProperty('ephemeral-storage')
 
-  const cloudlab = app('cloudlab-arc-cloudlab').source.helm.valuesObject
-  expect(cloudlab).toMatchObject({
-    githubConfigUrl: 'https://github.com/REPLACE_OWNER/cloudlab',
-    runnerScaleSetName: 'cloudlab-oke',
-    minRunners: 0,
-    maxRunners: 1,
-    template: {
-      spec: {
-        automountServiceAccountToken: false,
-        initContainers: [{ name: 'verify-arm64' }, { name: 'restic' }],
-        containers: [{ volumeMounts: [{ mountPath: '/tools', readOnly: true }] }],
-      },
-    },
-  })
+  expect(app('cloudlab-arc-cloudlab')).toBeUndefined()
+  expect(runners).toHaveProperty('githubConfigSecret', 'fixture-github-app')
   expect(runners.template?.spec).not.toHaveProperty('initContainers')
   const config = app('cloudlab-github-runners-config').source.helm.valuesObject
   expect(config).toMatchObject({ enabled: true, apiServerIps: ['10.42.0.10'] })
@@ -100,7 +92,7 @@ test('root GitOps declares token-free, bounded ARC runners for both private repo
 test('runner namespaces deny claims, Kubernetes API, node, VCN and metadata access', () => {
   const objects = render('kubernetes/github-runners', [
     '--set',
-    'enabled=true,apiServerIps={10.42.0.10},encryptedData.github_app_id=sealed',
+    'enabled=true,apiServerIps={10.42.0.10},encryptedData.github_app_id=sealed,githubAppSecretName=fixture-github-app',
   ])
   const namespace = (name: string) =>
     objects.find((item) => item.kind === 'Namespace' && item.metadata.name === name)?.metadata

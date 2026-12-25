@@ -9,15 +9,13 @@ import { privateFile, verifyRuntime } from '../../infra/shared/runtime.js'
 import { loadSettings } from '../../infra/shared/settings.js'
 
 const root = resolve(__dirname, '../..')
-const dir = resolve(homedir(), '.config/cloudlab-example')
+const dir = resolve(homedir(), '.config/cloudlab')
 const mode = process.argv[3] ?? '--prepare'
 if (!['--prepare', '--activate'].includes(mode))
   throw new Error('Use gitops:prepare <private-settings> [--prepare|--activate].')
 const settings = loadSettings(privateFile(process.argv[2] ?? '', root))
 verifyRuntime(settings, 'cloudlab', root)
 const configFile = privateFile(resolve(dir, 'Pulumi.cloudlab.dev.yaml'), root)
-const repo = 'REPLACE_OWNER/cloudlab'
-const repoURL = `ssh://git@github.com/${repo}.git`
 const env = { ...process.env, SUPPRESS_LABEL_WARNING: 'True' }
 function command(binary: string, args: string[], input?: string) {
   const result = spawnSync(binary, args, {
@@ -40,9 +38,15 @@ function jsonCommand(binary: string, args: string[], input?: string): unknown {
     throw error
   }
 }
+const origin = command('git', ['remote', 'get-url', 'origin']).trim()
+const ownerAndRepo = /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+  origin,
+)?.[1]
+if (!ownerAndRepo) throw new Error('Use an HTTPS GitHub origin for the public GitOps repository.')
 const metadata = z
-  .object({ private: z.literal(true), full_name: z.literal(repo) })
-  .parse(jsonCommand('gh', ['api', `repos/${repo}`]))
+  .object({ private: z.literal(false), full_name: z.literal(ownerAndRepo) })
+  .parse(jsonCommand('gh', ['api', `repos/${ownerAndRepo}`]))
+const repoURL = `https://github.com/${metadata.full_name}.git`
 const config = z
   .record(z.string(), z.object({ secret: z.boolean().optional() }))
   .parse(jsonCommand('pulumi', ['config', '--json', '--stack', 'dev', '--config-file', configFile]))
@@ -76,32 +80,9 @@ function setSecret(key: string, value: string) {
   )
 }
 const temp = mkdtempSync(resolve(dir, 'gitops-keys-'))
-let sshPrivate: string
-let publicKey: string
 let sealing: { 'tls.crt': string; 'tls.key': string }
 let cleanupSafe = true
 try {
-  const sshFile = resolve(temp, 'id_ed25519')
-  if (config['cloudlab:gitopsSshPrivateKey']) {
-    sshPrivate = getSecret('cloudlab:gitopsSshPrivateKey')
-    writeFileSync(sshFile, `${sshPrivate}\n`, { mode: 0o600 })
-    publicKey = command('ssh-keygen', ['-y', '-f', sshFile]).trim()
-  } else {
-    command('ssh-keygen', [
-      '-q',
-      '-t',
-      'ed25519',
-      '-f',
-      sshFile,
-      '-N',
-      '',
-      '-C',
-      'cloudlab-argocd-readonly',
-    ])
-    sshPrivate = readFileSync(sshFile, 'utf8').trim()
-    publicKey = readFileSync(`${sshFile}.pub`, 'utf8').trim()
-    setSecret('cloudlab:gitopsSshPrivateKey', sshPrivate)
-  }
   if (config['cloudlab:sealedSecretsKey']) {
     const value = getSecret('cloudlab:sealedSecretsKey')
     let parsed: unknown
@@ -149,31 +130,6 @@ try {
   }
 }
 if (!cleanupSafe) throw new Error('Temporary key cleanup was unsafe; GitOps activation is blocked.')
-const keys = z
-  .array(z.object({ id: z.number(), title: z.string(), key: z.string(), read_only: z.boolean() }))
-  .parse(jsonCommand('gh', ['api', `repos/${repo}/keys`]))
-const existing = keys.find((key) => key.title === 'cloudlab-argocd-readonly')
-let keyId: number
-if (existing) {
-  if (
-    !existing.read_only ||
-    existing.key.split(' ').slice(0, 2).join(' ') !== publicKey.split(' ').slice(0, 2).join(' ')
-  ) {
-    throw new Error('Do not replace or broaden an existing GitOps deployment key.')
-  }
-  keyId = existing.id
-} else {
-  const created = z
-    .object({ id: z.number(), read_only: z.literal(true) })
-    .parse(
-      jsonCommand(
-        'gh',
-        ['api', `repos/${repo}/keys`, '--method', 'POST', '--input', '-'],
-        JSON.stringify({ title: 'cloudlab-argocd-readonly', key: publicKey, read_only: true }),
-      ),
-    )
-  keyId = created.id
-}
 const fingerprint = createHash('sha256')
   .update(Buffer.from(sealing['tls.crt'], 'base64'))
   .digest('hex')
@@ -212,17 +168,8 @@ if (mode === '--activate') {
     },
     data: sealing,
   }
-  const repositorySecret = {
-    apiVersion: 'v1',
-    kind: 'Secret',
-    metadata: {
-      name: 'cloudlab-git',
-      namespace: 'argocd',
-      labels: { 'argocd.argoproj.io/secret-type': 'repository' },
-    },
-    stringData: { type: 'git', url: repoURL, sshPrivateKey: `${sshPrivate}\n` },
-  }
-  for (const object of [sealingSecret, repositorySecret]) {
+  {
+    const object = sealingSecret
     const current = command('kubectl', [
       '--kubeconfig',
       kubeconfig,
@@ -245,16 +192,7 @@ if (mode === '--activate') {
         throw error
       }
       const existing = z.object({ data: z.record(z.string(), z.string()) }).parse(parsed)
-      const expected =
-        'data' in object
-          ? object.data
-          : Object.fromEntries(
-              Object.entries(object.stringData).map(([key, value]) => [
-                key,
-                Buffer.from(value).toString('base64'),
-              ]),
-            )
-      if (Object.entries(expected).some(([key, value]) => existing.data[key] !== value)) {
+      if (Object.entries(object.data).some(([key, value]) => existing.data[key] !== value)) {
         throw new Error('Do not overwrite a changed GitOps signing or repository identity.')
       }
     }
@@ -280,9 +218,8 @@ writeFileSync(
       reviewedAt: new Date().toISOString(),
       repository: metadata.full_name,
       repoURL,
-      readOnlyDeployKeyId: keyId,
-      readOnlyDeployKey: true,
-      encryptedPrivateKeys: true,
+      authentication: 'anonymous',
+      encryptedSealingKey: true,
       sealingCertificateSha256: fingerprint,
       initializedOnMac: true,
       installedInCluster: mode === '--activate',
@@ -295,6 +232,6 @@ writeFileSync(
 )
 console.log(
   mode === '--activate'
-    ? 'Read-only Git access and pre-backed-up sealing identity installed; root Application still separate.'
-    : 'Mac-owned Git/sealing keys encrypted; dedicated read-only GitHub deployment key prepared. No cluster keys installed.',
+    ? 'Public Git source verified and pre-backed-up sealing identity installed.'
+    : 'Public Git source verified and the sealing key is encrypted locally.',
 )

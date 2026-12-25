@@ -11,14 +11,15 @@ from time import sleep
 from urllib.parse import urlencode
 
 
-OWNER = "REPLACE_OWNER"
-REPO = f"/repos/{OWNER}/example-app"
+REPOSITORY = os.getenv("ROUTER_REPOSITORY", "example-owner/example-app")
+OWNER = REPOSITORY.split("/", 1)[0]
+REPO = f"/repos/{REPOSITORY}"
 VARIABLE = f"{REPO}/actions/variables/LINUX_RUNNER"
 HOSTED = "ubuntu-latest"
 SENGI = "sengi-basic-2-ubuntu-2404"
 BUILDPULSE = "bp-ubuntu-latest-x64-2x"
 UBICLOUD = "ubicloud-standard-2"
-ARC = "example-app-oke"
+ARC = os.getenv("ROUTER_ARC_LABEL", "example-app-oke")
 HOSTED_RATE = Decimal("0.006")
 NEXT_RUN = 150  # A full CI run has 132 job-timeout minutes, before headroom.
 ACTIVE_STATUSES = ("queued", "in_progress", "requested", "waiting", "pending")
@@ -240,7 +241,7 @@ def current_pr_attempt(repo, run, group):
     head = pr["head"]
     if (
         pr["state"] != "open" or head["ref"] != branch or head["sha"] != sha
-        or not head["repo"] or head["repo"]["full_name"] != f"{OWNER}/example-app"
+        or not head["repo"] or head["repo"]["full_name"] != REPOSITORY
     ):
         return None
     latest = repo.request(

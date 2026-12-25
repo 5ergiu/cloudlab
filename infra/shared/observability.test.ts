@@ -349,7 +349,7 @@ test('Kubernetes API proxy traffic can reach Prometheus', () => {
     const policy = ingress.match(new RegExp(`name: ${name}[\\s\\S]*?(?=^---$|\\Z)`, 'm'))?.[0]
     expect(policy).toBeDefined()
     expect(policy).toContain('source:')
-    expect(policy).toContain('nets: [10.42.0.10/32, 10.42.1.20/32]')
+    expect(policy).toContain('nets: {{ .Values.proxyCidrs | toJson }}')
     expect(policy).toContain(`destination: {ports: [${port}]}`)
   }
 })

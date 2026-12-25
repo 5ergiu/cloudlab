@@ -41,3 +41,36 @@ Kubernetes context explicitly, and check retention before touching existing
 storage. Enable workloads individually and verify real storage I/O and network
 boundaries before moving data. See [cost guardrails](cost-envelope.md) and
 [media recovery](media-migration.md).
+
+## GitOps and repository access
+
+Argo CD reads the public Git repository over HTTPS and tracks `main`. Set the
+root Application and its Helm `repoURL` to the same public Git URL. Allow that
+URL in the Argo project. The sealing key is installed separately using the
+private recovery workflow. A public Git source needs no deploy key.
+
+Store deployment settings in `~/.config/cloudlab/settings.json`. Set
+`deployment.domain`, `deployment.tailnetDomain`, `deployment.network` and
+`deployment.proxyCidrs` to match the operator's reviewed deployment.
+Use `deployment.backupVolume` for the external macOS backup mount and UUID.
+The route and observability charts accept their real values through local
+preparation or the root's Helm values. Keep those values outside Git.
+
+Run `cloudlab gitops configure` to change selected private values. A normal
+manifest change takes effect after a push to the deployed branch. Verify the
+root and affected applications are synced at the intended commit.
+
+For a separate private repository that still uses ARC, keep its GitHub App
+credentials and repository mapping under `~/.config/cloudlab/github-runners/`.
+The `app.json` there uses `secret_name` and a `repositories` map alongside the
+App and installation IDs. Each map entry gives a repository HTTPS URL and
+`maxRunners`. The public GitOps repository uses GitHub-hosted runners.
+
+## Dependency updates
+
+The Renovate workflow runs on a GitHub-hosted runner and targets this repository.
+The repository's Actions settings must allow the built-in token to create pull
+requests. GitHub may require an approval to run validation on bot-created pull
+requests. For automatic PR workflows and updates that edit workflow files, use
+a Renovate credential scoped to this repository as the `RENOVATE_TOKEN` Actions
+secret. Use the manual dry-run option to inspect planned updates.
