@@ -11,25 +11,25 @@
     "source": "https://github.com/linuxserver/docker-qbittorrent/releases/tag/5.3.0_v2.1.2-ls487"
   },
   "weaver": {
-    "version": "0.17.6",
-    "image": "ghcr.io/scryer-media/weaver:0.17.6@sha256:e87ad0747e8e4e5f0f3df6f7f1a3010e3d20d31db88f843024f58020d929a59b",
-    "source": "https://github.com/scryer-media/weaver/releases/tag/weaver-v0.17.6",
-    "reviewedAt": "2026-11-30",
+    "version": "0.18.1",
+    "image": "ghcr.io/scryer-media/weaver:0.18.1@sha256:aa72920e3c6d6167cb199f5b5f9dbb76576e90515c0d4a5dc50f2bf30a3424aa",
+    "source": "https://github.com/scryer-media/weaver/releases/tag/weaver-v0.18.1",
+    "reviewedAt": "2026-12-26",
     "previous": {
-      "version": "0.17.5",
-      "image": "ghcr.io/scryer-media/weaver:0.17.5@sha256:85941b1a067970f00c667ae333ae9e577fe06489d3418ff6eab62e5b47531572",
-      "source": "https://github.com/scryer-media/weaver/releases/tag/weaver-v0.17.5"
+      "version": "0.17.6",
+      "image": "ghcr.io/scryer-media/weaver:0.17.6@sha256:e87ad0747e8e4e5f0f3df6f7f1a3010e3d20d31db88f843024f58020d929a59b",
+      "source": "https://github.com/scryer-media/weaver/releases/tag/weaver-v0.17.6"
     }
   },
   "scryer": {
-    "version": "0.23.2",
-    "image": "ghcr.io/scryer-media/scryer:0.23.2@sha256:8f517b8f4600fdb8b9abf419cb1b1c292aa10e41760635954a098acf690d4e2a",
-    "source": "https://github.com/scryer-media/scryer/releases/tag/scryer-v0.23.2",
-    "reviewedAt": "2026-12-01",
+    "version": "0.24.0",
+    "image": "ghcr.io/scryer-media/scryer:0.24.0@sha256:3069b889b7bd9b055197f151d43d29ffe5254f622ec0bb6d30232c3fecbb764a",
+    "source": "https://github.com/scryer-media/scryer/releases/tag/scryer-v0.24.0",
+    "reviewedAt": "2026-12-26",
     "previous": {
-      "version": "0.22.4",
-      "image": "ghcr.io/scryer-media/scryer@sha256:ed92adae72c55a73fb7de062698c5013519172037848ca2606fcb29652ca8ee2",
-      "source": "https://github.com/scryer-media/scryer/releases/tag/scryer-v0.22.4"
+      "version": "0.23.2",
+      "image": "ghcr.io/scryer-media/scryer:0.23.2@sha256:8f517b8f4600fdb8b9abf419cb1b1c292aa10e41760635954a098acf690d4e2a",
+      "source": "https://github.com/scryer-media/scryer/releases/tag/scryer-v0.23.2"
     }
   },
   "singBox": {
